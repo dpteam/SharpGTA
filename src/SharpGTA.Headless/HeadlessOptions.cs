@@ -114,6 +114,13 @@ namespace SharpGTA.Headless
         public bool HasSpawnObjects { get; set; }
         public int SpawnObjectCount { get; set; }
         public string SpawnModel { get; set; }
+        /// <summary>`--object-physics`: give spawned objects gravity and COLL ground contact.</summary>
+        public bool ObjectPhysics { get; set; }
+        /// <summary>`--spawn-at X Y Z`: origin of the `--spawn-objects` line.</summary>
+        public bool HasSpawnOrigin { get; set; }
+        public float SpawnOriginX { get; set; }
+        public float SpawnOriginY { get; set; }
+        public float SpawnOriginZ { get; set; }
         public bool HasSpawnCars { get; set; }
         public int SpawnCarCount { get; set; }
         public float SpawnCarSpeed { get; set; }
@@ -335,6 +342,20 @@ namespace SharpGTA.Headless
                         options.SpawnObjectCount = ParseNonNegativeInt32(Value(args, ref i, argument), argument);
                         options.HasSpawnObjects = true;
                         break;
+                    case "--object-physics":
+                        // Gravity for spawned objects only; it changes nothing without a spawn.
+                        options.ObjectPhysics = true;
+                        break;
+                    case "--spawn-at":
+                        // Raw origin for the spawn line, like --walk; not a ground height, so the
+                        // object physics module resolves the surface it starts inside.
+                        if (i + 3 >= args.Length)
+                            throw new CommandLineException("--spawn-at needs X Y Z.");
+                        options.SpawnOriginX = ParseSingle(Value(args, ref i, argument), argument);
+                        options.SpawnOriginY = ParseSingle(Value(args, ref i, argument), argument);
+                        options.SpawnOriginZ = ParseSingle(Value(args, ref i, argument), argument);
+                        options.HasSpawnOrigin = true;
+                        break;
                     case "--spawn-cars":
                         // Cars need a loaded path graph, so they do not suppress --standard.
                         options.SpawnCarCount = ParseNonNegativeInt32(Value(args, ref i, argument), argument);
@@ -446,6 +467,12 @@ namespace SharpGTA.Headless
                 }
                 if (options.RenderPreview && options.DffPaths.Count + options.DffEntries.Count == 0)
                     throw new CommandLineException("--render-preview requires at least one --dff or --dff-entry.");
+                // Object gravity only makes sense for objects this run spawned; accepting the
+                // flag alone would silently load a whole game tree and change nothing.
+                if (options.ObjectPhysics && !options.HasSpawnObjects)
+                    throw new CommandLineException("--object-physics requires --spawn-objects.");
+                if (options.HasSpawnOrigin && !options.HasSpawnObjects)
+                    throw new CommandLineException("--spawn-at requires --spawn-objects.");
                 if (options.HasGroundQuery)
                     options.HasExplicitAssetAction = true;
                 bool needsRoot = options.Standard || options.DatPaths.Count != 0 || options.ImagePaths.Count != 0 ||

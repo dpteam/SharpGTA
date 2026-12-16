@@ -51,6 +51,7 @@ namespace SharpGTA.Headless
                 string pedModelName = null;
                 TrafficPopulationModule population = null;
                 CharacterMoveModule walkerModule = null;
+                ObjectPhysicsModule objectPhysics = null;
                 bool dynamicModuleAdded = false;
                 using (GameDataLoader loader = CreateLoader(definition, options))
                 {
@@ -111,6 +112,13 @@ namespace SharpGTA.Headless
                         SpawnObjects(loader, options);
                         runtime.AddModule(new DynamicEntityModule(loader.World));
                         dynamicModuleAdded = true;
+                    }
+                    if (options.ObjectPhysics)
+                    {
+                        // Registered after the linear integrator: the vertical axis is resolved
+                        // on the position the integrator produced this tick.
+                        objectPhysics = new ObjectPhysicsModule(loader.World);
+                        runtime.AddModule(objectPhysics);
                     }
                     if (options.HasSpawnCars || options.SpawnPedCount > 0)
                     {
@@ -225,6 +233,12 @@ namespace SharpGTA.Headless
                     output.WriteLine("Ticks: " + runtime.Clock.Tick.ToString(CultureInfo.InvariantCulture));
                     if (options.HasSpawnObjects)
                         WriteDynamicSummary(loader.World, options, output);
+                    if (objectPhysics != null)
+                    {
+                        ObjectPhysicsReport physicsReport = objectPhysics.GetReport();
+                        output.WriteLine(physicsReport.Format());
+                        output.WriteLine(physicsReport.FormatFinal());
+                    }
                     if (followers != null)
                         WritePathFollowSummary(loader.World, followers, carsSpawned, pedsSpawned,
                             carModelName, pedModelName, output);
@@ -485,17 +499,21 @@ namespace SharpGTA.Headless
 
         /// <summary>
         /// Spawns deterministic gameplay objects four units apart along X, drifting with
-        /// (1, 0.5, 0) u/s, so two runs of the same command move identically.
+        /// (1, 0.5, 0) u/s, so two runs of the same command move identically. The origin is the
+        /// raw `--spawn-at` point or the default probe line.
         /// </summary>
         private static void SpawnObjects(GameDataLoader loader, HeadlessOptions options)
         {
             ModelDefinition model = ResolveSpawnModel(loader, options);
+            float originX = options.HasSpawnOrigin ? options.SpawnOriginX : -900.0f;
+            float originY = options.HasSpawnOrigin ? options.SpawnOriginY : 0.0f;
+            float originZ = options.HasSpawnOrigin ? options.SpawnOriginZ : 0.0f;
             for (int i = 0; i < options.SpawnObjectCount; i++)
             {
                 DynamicEntity entity;
                 // Four units apart keeps even a full object pool inside the world grid.
                 loader.World.TrySpawnEntity(WorldEntityKind.Object, model,
-                    new Vector3(-900.0f + (i % 450) * 4.0f, 0.0f, 0.0f),
+                    new Vector3(originX + (i % 450) * 4.0f, originY, originZ),
                     new Vector3(1.0f, 0.5f, 0.0f), out entity);
             }
         }
@@ -1660,6 +1678,8 @@ namespace SharpGTA.Headless
             output.WriteLine("  --recycle                 Despawn finished actors and replace them, keeping the count.");
             output.WriteLine("  --query-building HANDLE   Resolve a building-pool handle to its IPL placement (needs --standard).");
             output.WriteLine("  --spawn-objects N [--spawn-model NAME]  Spawn N drifting gameplay objects and tick them.");
+            output.WriteLine("  --spawn-at X Y Z          Origin of the --spawn-objects line (default -900 0 0).");
+            output.WriteLine("  --object-physics          Give spawned objects gravity and COLL ground contact.");
             output.WriteLine("  --ticks N                 Run N deterministic 30 Hz simulation ticks.");
             output.WriteLine("  --state-at N              Also print the diagnostic state hash at tick N.");
             output.WriteLine("  --verbose                 Print retained asset issues.");

@@ -135,12 +135,13 @@ src\SharpGTA.D3D9\bin\Release\net40\SharpGTA.D3D9.exe --model player --game iii 
 - **Мир.** Static IPL world, секторная сетка `CWorld`, пулы с оригинальными handle'ами, timed-объекты по игровым часам, dynamic entities.
 - **Пути и трафик.** Path graph с компонентами и маршрутами, машины и пешеходы по сети, полосы, светофоры с очередью, рециклинг населения.
 - **Движение.** `CharacterMoveModule`: ввод, стены и скольжение по COLL, гравитация и падение с края.
+- **Падение objects.** `ObjectPhysicsModule` (`--object-physics`): гравитация `CPhysical::ApplyGravity`, приземление на COLL с покоем и флагом `noGround` над пустотой.
 - **Presentation.** MSHTML Launcher, интерактивное меню GTA III на оригинальных ресурсах, D3D9 model/world preview, streaming slots, async доставка байтов, readback/BMP и `Reset`.
 
 ## Чего пока нет
 
 - SCM VM, миссии, скрипты, камера gameplay, pickups/garages/restart/weather/water.
-- `CPhysical`: настоящая физика, collision response, транспорт как тело, вертикальный line-of-sight.
+- `CPhysical`: настоящая физика, collision response, транспорт как тело, вертикальный line-of-sight (у objects пока есть только вертикаль).
 - Полный `CStreaming` lifecycle, gameplay streaming, bounds-based streaming/eviction геометрии и collision.
 - Полный игровой renderer: shaders/state cache, HUD, dynamic passes, автоматическое device-loss recovery.
 - Звук, save/load профили, installer/packaging.
@@ -195,6 +196,19 @@ src\SharpGTA.D3D9\bin\Release\net40\SharpGTA.D3D9.exe --model player --game iii 
 - Другие актёры — цилиндры (`ActorLimit`): в педа или машину персонаж упрётся, но не толкнёт их — реакция односторонняя, общего решателя ещё нет.
 - То же самое в preview под флагом `--play`: WASD задаёт направление относительно камеры, камера третьего лица висит за спиной и укорачивает вынос, если сзади стена (RMB — орбита).
 - Это ещё не `CPhysical`: нет step/slope response, столкновений между entity и анимации персонажа.
+
+### Физика objects
+
+`--spawn-objects N` ставит объекты на фиксированную линию, `--spawn-at X Y Z` задаёт её начало, а `--object-physics` включает вертикальную физику (`ObjectPhysicsModule`):
+
+- Каждый тик объект теряет `GRAVITY * timeStep` вертикальной скорости (те же единицы 50 Гц, что у `CharacterMoveModule`), двигается на `speed * timeStep` и приземляется на статический COLL под текущими X/Y через `StaticWorld.QueryVertical`.
+- Посадка без отскока: скорость ниже порога и зазор меньше 0.02 unit → `grounded`, скорость ровно 0, поэтому объект не дребезжит и не тонет (`maxPenetration=0`).
+- Вертикаль принадлежит модулю, поэтому `Velocity.Z` при подключении обнуляется и линейный интегратор `DynamicEntityModule` не складывает падение дважды; X/Y он продолжает двигать как раньше.
+- Объект, заспавненный внутри террейна (scripted Z — не высота земли), один раз ставится на поверхность над ним (окно 12 unit — как выталкивание из мира при создании `CPhysical`); покадровый шаг вверх не поднимает.
+- Над пустотой (нет COLL — вода, обрыв) падение останавливается на safety floor `z = -100` с флагом `noGround`, вместо того чтобы висеть в воздухе.
+- Модуль `IStateSerializable`: скорость, `FallStartZ`, `grounded`/`atRest`/`hasGround` входят в `ComputeStateHash`, поэтому прогон воспроизводим.
+- Диагностика: `World-Physics: objects=N airborne=A grounded=G maxFall=… maxPenetration=… noGround=…` и финальная `World-Physics-Final:` с `landings`/`snapped`/`fellTicks`/`maxFallSpeed`.
+- Горизонтальных коллизий нет: объект не упирается в стену и не скользит по ней, а на поднимающемся склоне может уйти внутрь земли.
 
 ### Сеть путей
 
