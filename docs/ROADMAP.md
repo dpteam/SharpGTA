@@ -345,6 +345,9 @@ Empty placeholders III — `plaster.dff`, `g.dff`, `stu_man.dff`, `stu_wom.dff`;
 - [~] Model draw distance, suffix LOD handoff, timed `tobj` видимость по `GameClock`, free-fly camera и COLL query.
 - [ ] Shaders/state cache и автоматическое device-loss recovery.
 - [ ] Dynamic render passes для peds/vehicles, HUD и полный игровой renderer.
+- [~] Animated actors: `--animate-ped CLIP` (и `--game vc`, `--start X Y Z`) играет `ANIM/ped.ifp` на первом заспавненном педе или `--play`-игроке. Жёсткая иерархия (все III педы) получает позу из `frameWorld[atomic.FrameIndex]` без записи в GPU (`World-Skin: mode=rigid uploads=0`, `poseDelta` доказывает сдвиг). Скиновый пед деформируется `SkinDeformer` и переписывает приватный managed vertex buffer каждый кадр (`renderer.TryUpdateMesh` → `D3D9Device.UpdateModelMeshVertices`, lock без `DISCARD`, pool managed): VC split `FIREMAN.DFF` — `uploadedVertices=855/кадр`, old-skin `male01` — 941/кадр, `bindDelta=0` у обоих. Клип root-locked (III `walk_civi` уезжает на 1.567 unit за цикл), placement скиннинга — `restFrameWorld[HierarchyParent] * entityTransform`, rigid-атомики перезапрашиваются каждый кадр (пул может вытеснить модель). `--recycle` с анимацией запрещён.
+- [x] Лифт актёров по origin модели: позиция entity — точка контакта с землёй, а origin DFF выше, поэтому `-min.Z` bounds'а (`cop` 0.995, `landstal` 1.154, VC `fireman` 0.227, `male01` 0.198) применяется через `BuildVisibleEntities` `placementResolver` только к `Ped`/`Vehicle`; статические IPL-инстансы и динамические objects не двигаются, `World-Actor-Lift:` печатает значения.
+- [ ] Blending нескольких клипов на актёрах (`AnimationBlend` уже есть в Core), GPU-скиннинг шейдерами, crossfade по времени.
 
 ### 4.2 Frontend, launcher, звук, поставка
 

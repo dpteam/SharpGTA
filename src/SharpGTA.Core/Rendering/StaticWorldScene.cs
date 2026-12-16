@@ -94,6 +94,22 @@ namespace SharpGTA.Rendering
             Vector3 center, float radius, Func<WorldEntity, GeometryRenderData[]> modelResolver,
             Func<WorldEntity, Matrix[]> transformResolver)
         {
+            return BuildVisibleEntities(entities, center, radius, modelResolver, transformResolver,
+                null);
+        }
+
+        /// <summary>
+        /// Same draw calls with an explicit placement per entity. Gameplay positions are contact
+        /// points - a path node is on the road, `CharacterMoveModule` keeps the feet - while a
+        /// ped/vehicle DFF has its origin at the hips or axle, so the host supplies
+        /// `originLift * entityTransform` instead of the raw transform. Static placements never
+        /// pass through here; their IPL transform is the model's authored placement.
+        /// </summary>
+        public static RenderSceneSnapshot BuildVisibleEntities(IList<WorldEntity> entities,
+            Vector3 center, float radius, Func<WorldEntity, GeometryRenderData[]> modelResolver,
+            Func<WorldEntity, Matrix[]> transformResolver,
+            Func<WorldEntity, Matrix> placementResolver)
+        {
             if (entities == null)
                 throw new ArgumentNullException("entities");
             if (modelResolver == null)
@@ -111,8 +127,11 @@ namespace SharpGTA.Rendering
                 GeometryRenderData[] atomics = modelResolver(entity);
                 if (atomics == null)
                     continue;
+                Matrix placement = placementResolver == null
+                    ? entity.Transform
+                    : placementResolver(entity);
                 calls.AddRange(DffRenderSceneBuilder.Build(atomics,
-                    transformResolver(entity), entity.Transform).DrawCalls);
+                    transformResolver(entity), placement).DrawCalls);
             }
             return new RenderSceneSnapshot(calls);
         }

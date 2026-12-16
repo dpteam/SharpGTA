@@ -332,6 +332,28 @@ namespace SharpGTA.D3D9
             }
         }
 
+        /// <summary>
+        /// Rewrites the whole vertex buffer of an existing GPU mesh. The buffers live in
+        /// `D3DPOOL_MANAGED`, so a plain lock (no `D3DLOCK_DISCARD`, which D3D9 only allows for
+        /// default-pool buffers) is the correct call and device reset keeps the contents. The
+        /// vertex count is fixed: a skinned geometry always deforms the same vertex list.
+        /// </summary>
+        internal void UpdateModelMeshVertices(D3D9ModelMesh mesh, D3dModelVertex[] vertices)
+        {
+            ThrowIfUnavailable();
+            if (mesh == null)
+                throw new ArgumentNullException("mesh");
+            if (vertices == null)
+                throw new ArgumentNullException("vertices");
+            if (vertices.Length != mesh.VertexCount)
+            {
+                throw new ArgumentException("Updated vertices must match the mesh vertex count (" +
+                    vertices.Length + " != " + mesh.VertexCount + ").", "vertices");
+            }
+            int vertexBytes = checked(vertices.Length * Marshal.SizeOf(typeof(D3dModelVertex)));
+            UploadStructBuffer(mesh.VertexBuffer, vertices, vertexBytes);
+        }
+
         internal void DrawModelMesh(D3D9Texture texture, uint materialColor, D3D9ModelMesh mesh)
         {
             ThrowIfUnavailable();

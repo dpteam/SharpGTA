@@ -41,6 +41,10 @@ namespace SharpGTA.D3D9
         public int MeshCount { get { return meshes.Count; } }
         public long VertexCount { get; private set; }
         public long IndexCount { get; private set; }
+        /// <summary>Vertex-buffer rewrites for CPU-skinned meshes since start-up.</summary>
+        public long MeshUpdateCount { get; private set; }
+        /// <summary>Vertices written into GPU buffers by those rewrites.</summary>
+        public long UpdatedVertexCount { get; private set; }
 
         internal void Prepare(RenderSceneSnapshot snapshot)
         {
@@ -107,6 +111,49 @@ namespace SharpGTA.D3D9
                     catch { /* Preserve the original rendering failure. */ }
                 }
             }
+        }
+
+        /// <summary>
+        /// Rewrites the vertices of one already-created mesh. Returns false when the mesh has not
+        /// been prepared yet, so a caller can never silently draw an undeformed buffer. The
+        /// per-mesh arrays are private clones, so a rewrite here never touches another placement
+        /// of the same model.
+        /// </summary>
+        internal bool TryUpdateMesh(MeshData mesh, RenderVertex[] vertices)
+        {
+            if (disposed)
+                throw new ObjectDisposedException("D3D9ModelRenderer");
+            if (mesh == null)
+                throw new ArgumentNullException("mesh");
+            if (vertices == null)
+                throw new ArgumentNullException("vertices");
+            D3D9ModelMesh gpuMesh;
+            if (!meshes.TryGetValue(mesh, out gpuMesh))
+                return false;
+            if (vertices.Length != gpuMesh.VertexCount)
+            {
+                throw new ArgumentException("Updated vertices must match the prepared mesh (" +
+                    vertices.Length + " != " + gpuMesh.VertexCount + ").", "vertices");
+            }
+            device.UpdateModelMeshVertices(gpuMesh, ConvertVertices(vertices));
+            MeshUpdateCount++;
+            UpdatedVertexCount += vertices.Length;
+            return true;
+        }
+
+        /// <summary>Drops one private mesh, for meshes the streaming pool does not own.</summary>
+        internal bool ReleaseMesh(MeshData mesh)
+        {
+            if (mesh == null)
+                throw new ArgumentNullException("mesh");
+            D3D9ModelMesh gpuMesh;
+            if (!meshes.TryGetValue(mesh, out gpuMesh))
+                return false;
+            meshes.Remove(mesh);
+            VertexCount -= mesh.Vertices.Length;
+            IndexCount -= mesh.Indices.Length;
+            gpuMesh.Dispose();
+            return true;
         }
 
         internal void ReleaseGeometry(GeometryRenderData[] atomics)
@@ -205,10 +252,17 @@ namespace SharpGTA.D3D9
         {
             if (mesh == null)
                 throw new ArgumentNullException("mesh");
-            D3dModelVertex[] result = new D3dModelVertex[mesh.Vertices.Length];
-            for (int i = 0; i < mesh.Vertices.Length; i++)
+            return ConvertVertices(mesh.Vertices);
+        }
+
+        internal static D3dModelVertex[] ConvertVertices(RenderVertex[] vertices)
+        {
+            if (vertices == null)
+                throw new ArgumentNullException("vertices");
+            D3dModelVertex[] result = new D3dModelVertex[vertices.Length];
+            for (int i = 0; i < vertices.Length; i++)
             {
-                RenderVertex source = mesh.Vertices[i];
+                RenderVertex source = vertices[i];
                 result[i].X = source.Position.X;
                 result[i].Y = source.Position.Y;
                 result[i].Z = source.Position.Z;
