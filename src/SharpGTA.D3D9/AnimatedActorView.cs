@@ -61,6 +61,7 @@ namespace SharpGTA.D3D9
         private readonly Matrix[][] poseWorld;
         private readonly StateWriter poseDigest = new StateWriter();
         private readonly List<int> pendingUploads = new List<int>();
+        private readonly float originLift;
         private readonly string mode;
         private readonly int skinnedGeometries;
         private readonly int rigidAtomics;
@@ -79,12 +80,13 @@ namespace SharpGTA.D3D9
 
         private AnimatedActorView(D3D9ModelRenderer renderer, DynamicEntity entity,
             string clipName, DffDocument document, GeometryRenderData[] atomics,
-            IfpAnimation animation, IPedBoneTable boneTable)
+            IfpAnimation animation, IPedBoneTable boneTable, float originLift)
         {
             this.renderer = renderer;
             this.entity = entity;
             this.clipName = clipName;
             modelName = entity.Model.Name;
+            this.originLift = originLift;
             clumps = document.Clumps;
             bindings = new AnimationBinding[clumps.Length];
             players = new AnimationPlayer[clumps.Length];
@@ -242,7 +244,7 @@ namespace SharpGTA.D3D9
         /// </summary>
         internal static AnimatedActorView TryCreate(GameDataLoader loader,
             D3D9ModelRenderer renderer, DynamicEntity entity, GeometryRenderData[] atomics,
-            IfpAnimation animation, string clipName)
+            IfpAnimation animation, string clipName, float originLift)
         {
             if (loader == null)
                 throw new ArgumentNullException("loader");
@@ -258,7 +260,7 @@ namespace SharpGTA.D3D9
             if (document.Clumps == null || document.Clumps.Length == 0)
                 return null;
             return new AnimatedActorView(renderer, entity, clipName, document, atomics, animation,
-                loader.Definition.PedBones);
+                loader.Definition.PedBones, originLift);
         }
 
         /// <summary>
@@ -347,7 +349,13 @@ namespace SharpGTA.D3D9
                     : restWorld[clump][0];
             }
 
-            return DffRenderSceneBuilder.Build(drawAtomics, drawTransforms, entity.Transform);
+            // The actor's position is its ground contact point, so the model origin lift is applied on
+            // top of the live entity transform exactly as the gameplay entity pass does.
+            Matrix placement = originLift == 0.0f
+                ? entity.Transform
+                : DffFrameTransforms.Concatenate(Matrix.CreateTranslation(0.0f, 0.0f, originLift),
+                    entity.Transform);
+            return DffRenderSceneBuilder.Build(drawAtomics, drawTransforms, placement);
         }
 
         /// <summary>
@@ -389,6 +397,7 @@ namespace SharpGTA.D3D9
                 " buffers=" + bufferCount.ToString(CultureInfo.InvariantCulture) +
                 " uploadedVertices=" + uploadedVertices.ToString(CultureInfo.InvariantCulture) +
                 " rootLock=" + (RootLocked ? "yes" : "no") +
+                " lift=" + originLift.ToString("0.###", CultureInfo.InvariantCulture) +
                 " bindDelta=" + bindDelta.ToString("0.###", CultureInfo.InvariantCulture);
         }
 

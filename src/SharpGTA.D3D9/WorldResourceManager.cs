@@ -23,6 +23,15 @@ namespace SharpGTA.D3D9
             internal string Txd;
             internal GeometryRenderData[] Atomics;
             internal Matrix[] Transforms;
+
+            /// <summary>
+            /// Distance from the model origin down to its lowest vertex, computed once on demand.
+            /// A ped DFF origin sits at the hips (~1.0) and a car origin at the axle height
+            /// (~1.15), while gameplay positions are ground contact points, so this is the lift
+            /// that puts an actor on the road instead of in it.
+            /// </summary>
+            internal float OriginLift;
+            internal bool OriginLiftKnown;
         }
 
         private const int DefaultModelCapacity = 512;
@@ -343,7 +352,72 @@ namespace SharpGTA.D3D9
                 this.waitForBytes = false;
             }
             return StaticWorldScene.BuildVisibleEntities(entities, center, radius,
-                ResolveEntity, ResolveEntityTransforms);
+                ResolveEntity, ResolveEntityTransforms, ResolveEntityPlacement);
+        }
+
+        /// <summary>
+        /// Placement of a gameplay entity: the model's origin lift is applied only for the kinds
+        /// whose `Position` is a ground contact point. Peds and vehicles get it because a path
+        /// node is on the road and `CharacterMoveModule` keeps the feet; a dynamically spawned map
+        /// object keeps the raw transform, because those models are authored with their origin at
+        /// the ground and an IPL placement already relies on that.
+        /// </summary>
+        private Matrix ResolveEntityPlacement(WorldEntity entity)
+        {
+            Matrix placement = entity.Transform;
+            DynamicEntity dynamicEntity = entity as DynamicEntity;
+            if (dynamicEntity == null)
+                return placement;
+            if (dynamicEntity.Kind != WorldEntityKind.Ped && dynamicEntity.Kind != WorldEntityKind.Vehicle)
+                return placement;
+            ModelResource model;
+            if (!models.TryGetResource(entity.Model.Name, out model))
+                return placement;
+            float lift = GetOriginLift(model);
+            if (lift == 0.0f)
+                return placement;
+            return DffFrameTransforms.Concatenate(Matrix.CreateTranslation(0.0f, 0.0f, lift),
+                placement);
+        }
+
+        /// <summary>Origin lift of one model, or 0 when it is not streamed right now.</summary>
+        internal bool TryGetModelLift(string modelName, out float lift)
+        {
+            lift = 0.0f;
+            if (modelName == null)
+                return false;
+            ModelResource model;
+            if (!models.TryGetResource(modelName, out model))
+                return false;
+            lift = GetOriginLift(model);
+            return true;
+        }
+
+        internal bool TryGetEntityLift(WorldEntity entity, out float lift)
+        {
+            if (entity == null)
+                throw new ArgumentNullException("entity");
+            return TryGetModelLift(entity.Model.Name, out lift);
+        }
+
+        /// <summary>
+        /// `-min.Z` of the model bounds in model space. Computing it over every vertex of every
+        /// streamed model would tax world streaming, so it is deferred to the first actor that
+        /// asks and then cached for the lifetime of the resource.
+        /// </summary>
+        private static float GetOriginLift(ModelResource model)
+        {
+            if (model.OriginLiftKnown)
+                return model.OriginLift;
+            model.OriginLiftKnown = true;
+            if (model.Atomics == null || model.Transforms == null ||
+                model.Atomics.Length == 0 || model.Atomics.Length != model.Transforms.Length)
+                return 0.0f;
+            BoundingBox bounds = DffRenderSceneBuilder.ComputeBounds(model.Atomics, model.Transforms);
+            // A model whose origin is already at ground level must not be lifted at all.
+            float lift = -bounds.Min.Z;
+            model.OriginLift = lift > 0.0f ? lift : 0.0f;
+            return model.OriginLift;
         }
 
         private GeometryRenderData[] ResolveEntity(WorldEntity entity)

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using SharpGTA.Assets;
 using SharpGTA.Data;
 using SharpGTA.Mathematics;
@@ -96,6 +97,64 @@ namespace SharpGTA.Tests
                 new Vector3(200.0f, 0.0f, 0.0f), 1000.0f));
             Assert.False(StaticWorldScene.IsVisible(lodInstance,
                 new Vector3(800.0f, 0.0f, 0.0f), 1000.0f));
+        }
+
+        [Test]
+        public void GameplayPlacementAppliesOriginLiftWhileStaticPlacementsIgnoreIt()
+        {
+            // A ped/vehicle DFF has its origin at the hips or axle, while a gameplay position is a
+            // ground contact point, so the host lifts the model by `-min.Z`. The static IPL path
+            // must keep the authored placement, otherwise every road piece would rise.
+            StaticWorld world = CreateWorld();
+            GeometryRenderData[] atomics = DffRenderConverter.ConvertClump(
+                DffReader.ReadClump(DffTestData.Create(0x34003u)), "actor");
+            // Drop the geometry below its origin so the synthetic model has a real origin lift of 1.
+            BoundingBox baseBounds = DffRenderSceneBuilder.ComputeBounds(atomics,
+                new Matrix[] { Matrix.Identity });
+            Matrix[] actorTransforms = { Matrix.CreateTranslation(0.0f, 0.0f,
+                -baseBounds.Min.Z - 1.0f) };
+            Matrix[] staticTransforms = { Matrix.Identity };
+            Vector3 actorPosition = new Vector3(10.0f, 20.0f, 30.0f);
+            DynamicEntity actor;
+            Assert.True(world.TrySpawnEntity(WorldEntityKind.Ped, world.Instances[0].Model,
+                actorPosition, Vector3.Zero, out actor), "ped spawn failed");
+
+            BoundingBox bounds = DffRenderSceneBuilder.ComputeBounds(atomics, actorTransforms);
+            float lift = -bounds.Min.Z;
+            Assert.True(lift > 0.0f, "lift=" + lift);
+            Assert.Near(1.0f, lift);
+
+            Func<WorldEntity, GeometryRenderData[]> modelResolver =
+                delegate(WorldEntity entity) { return atomics; };
+            Func<WorldEntity, Matrix[]> transformResolver =
+                delegate(WorldEntity entity) { return actorTransforms; };
+            Func<WorldEntity, Matrix> placementResolver = delegate(WorldEntity entity)
+            {
+                return DffFrameTransforms.Concatenate(Matrix.CreateTranslation(0.0f, 0.0f, lift),
+                    entity.Transform);
+            };
+
+            RenderSceneSnapshot lifted = StaticWorldScene.BuildVisibleEntities(
+                new List<WorldEntity> { actor }, actorPosition, 100.0f,
+                modelResolver, transformResolver, placementResolver);
+            Assert.Equal(1, lifted.DrawCalls.Count);
+            Assert.Near(actorPosition.Z + actorTransforms[0].Position.Z + lift,
+                lifted.DrawCalls[0].Transform.Position.Z);
+
+            RenderSceneSnapshot raw = StaticWorldScene.BuildVisibleEntities(
+                new List<WorldEntity> { actor }, actorPosition, 100.0f,
+                modelResolver, transformResolver, null);
+            Assert.Equal(1, raw.DrawCalls.Count);
+            Assert.Near(actorPosition.Z + actorTransforms[0].Position.Z,
+                raw.DrawCalls[0].Transform.Position.Z);
+
+            // The static world uses IPL transforms only; there is no lift parameter to pass.
+            RenderSceneSnapshot placements = StaticWorldScene.BuildVisible(world.Instances,
+                new Vector3(10.0f, 20.0f, 30.0f), 5.0f,
+                delegate(StaticInstance instance) { return atomics; },
+                delegate(StaticInstance instance) { return staticTransforms; });
+            Assert.Equal(1, placements.DrawCalls.Count);
+            Assert.Near(30.0f, placements.DrawCalls[0].Transform.Position.Z);
         }
 
         [Test]

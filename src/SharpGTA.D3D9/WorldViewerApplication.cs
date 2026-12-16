@@ -300,8 +300,11 @@ namespace SharpGTA.D3D9
             }
             try
             {
+                float lift;
+                if (!resources.TryGetEntityLift(target, out lift))
+                    lift = 0.0f;
                 animatedActor = AnimatedActorView.TryCreate(loader, renderer, target, atomics,
-                    animation, animation.Name);
+                    animation, animation.Name, lift);
             }
             catch (AssetFormatException exception)
             {
@@ -321,6 +324,18 @@ namespace SharpGTA.D3D9
                 return;
             }
             animatedEntity = target;
+        }
+
+        /// <summary>
+        /// Origin lift of a spawned actor model, printed so the placement is data instead of
+        /// magic. `?` means the model was not streamed on the diagnostic frame.
+        /// </summary>
+        private string LiftText(string modelName)
+        {
+            float lift;
+            if (string.IsNullOrEmpty(modelName) || !resources.TryGetModelLift(modelName, out lift))
+                return "?";
+            return lift.ToString("0.###", CultureInfo.InvariantCulture);
         }
 
         /// <summary>
@@ -658,6 +673,7 @@ namespace SharpGTA.D3D9
                     {
                         Console.WriteLine("World-Cars: spawned=" + dynamicCars +
                             " model=" + dynamicCarModel +
+                            " lift=" + LiftText(dynamicCarModel) +
                             " nearest=" + dynamicCarNearest.ToString("0.#", CultureInfo.InvariantCulture) +
                             " alive=" + loader.World.DynamicEntities.Count +
                             " completed=" + dynamicFollowers.CompletedCount +
@@ -672,6 +688,7 @@ namespace SharpGTA.D3D9
                     {
                         Console.WriteLine("World-Peds: spawned=" + dynamicPeds +
                             " model=" + dynamicPedModel +
+                            " lift=" + LiftText(dynamicPedModel) +
                             " nearest=" + dynamicPedNearest.ToString("0.#", CultureInfo.InvariantCulture) +
                             " alive=" + loader.World.DynamicEntities.Count +
                             " completed=" + dynamicFollowers.CompletedCount +
@@ -747,6 +764,7 @@ namespace SharpGTA.D3D9
                         playerModule.CollisionHitCount.ToString(CultureInfo.InvariantCulture) +
                         " travelled=" + playerModule.TravelledDistance.ToString("0.##",
                             CultureInfo.InvariantCulture) +
+                        " lift=" + LiftText(playerEntity.Model.Name) +
                         " position=" + WorldPoint(playerPosition));
                 }
                 Console.WriteLine("World-Bytes-Final: cached=" + resources.ByteCacheCount +

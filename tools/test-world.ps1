@@ -387,7 +387,7 @@ function Test-SpawnedCars([string]$reference) {
     if ($LASTEXITCODE -ne 0) { throw "Spawned cars repeat run failed." }
 
     $lateText = [string]::Join("`n", $lateLog)
-    if ($lateText -notmatch "World-Cars: spawned=4 model=\S+ nearest=\S+ alive=4 completed=\d+ replans=\d+") {
+    if ($lateText -notmatch "World-Cars: spawned=4 model=\S+ lift=[\d.?]+ nearest=\S+ alive=4 completed=\d+ replans=\d+") {
         throw "Spawned cars were not reported: $lateText"
     }
     if ($lateText -notmatch "World-Dynamic: spawned=4 alive=4 drawn=[1-9]\d*") {
@@ -442,7 +442,7 @@ function Test-SpawnedPeds([string]$reference) {
     $lateText = [string]::Join("`n", $lateLog)
     # model=null is the engine placeholder and never draws, so it must not appear here even
     # though a summary line alone would still say "spawned".
-    $pedLine = [regex]::Match($lateText, "World-Peds: spawned=6 model=(?!null)\S+ nearest=\S+ alive=6 completed=\d+ replans=\d+")
+    $pedLine = [regex]::Match($lateText, "World-Peds: spawned=6 model=(?!null)\S+ lift=[\d.?]+ nearest=\S+ alive=6 completed=\d+ replans=\d+")
     if (-not $pedLine.Success) {
         throw "Spawned peds were not reported: $lateText"
     }
@@ -477,8 +477,8 @@ function Test-SpawnedPeds([string]$reference) {
         --spawn-cars 2 --spawn-peds 4 --screenshot $mixed 2>&1 | ForEach-Object { $_.ToString() })
     if ($LASTEXITCODE -ne 0) { throw "Mixed cars and peds run failed." }
     $mixedText = [string]::Join("`n", $mixedLog)
-    if ($mixedText -notmatch "World-Cars: spawned=2 model=\S+ nearest=\S+ alive=6" -or
-        $mixedText -notmatch "World-Peds: spawned=4 model=\S+ nearest=\S+ alive=6") {
+    if ($mixedText -notmatch "World-Cars: spawned=2 model=\S+ lift=[\d.?]+ nearest=\S+ alive=6" -or
+        $mixedText -notmatch "World-Peds: spawned=4 model=\S+ lift=[\d.?]+ nearest=\S+ alive=6") {
         throw "Mixed cars and peds shared one world incorrectly: $mixedText"
     }
     Write-Host "PASS spawned peds walk the ped network: $(($lateLog | Where-Object { $_ -match 'World-Peds:' }) -join ' ')"
@@ -518,7 +518,7 @@ function Test-RecycledTraffic([string]$reference) {
     if ([int]$actors.Groups[1].Value -ne [int]$actors.Groups[2].Value) {
         throw "Recycled and respawned counts disagree: $($actors.Value)"
     }
-    if ($text -notmatch "World-Cars: spawned=3 model=\S+ nearest=\S+ alive=3 ") {
+    if ($text -notmatch "World-Cars: spawned=3 model=\S+ lift=[\d.?]+ nearest=\S+ alive=3 ") {
         throw "Recycling grew or shrank the preview population: $text"
     }
     if ((Get-FileHash $first -Algorithm SHA256).Hash -ne
@@ -551,7 +551,7 @@ function Test-PlayMode([string]$reference) {
     if ($text -notmatch "World-Play: model=(?!null)\S+ position=\S+ speed=\d") {
         throw "Play mode did not spawn a player: $text"
     }
-    if ($text -notmatch "World-Play-Final: hits=\d+ travelled=[\d.]+ position=") {
+    if ($text -notmatch "World-Play-Final: hits=\d+ travelled=[\d.]+ lift=[\d.?]+ position=") {
         throw "Play mode did not report the player: $text"
     }
     if ($text -notmatch "THIRD-PERSON PLAYER") {
@@ -670,7 +670,7 @@ function Test-AnimatedActors([string]$reference) {
     # III peds are a rigid hierarchy: the pose must come from frame transforms only, and the
     # diagnostic must not claim a vertex upload that never happened.
     $skin = [regex]::Match($text,
-        "World-Skin: actors=1 model=(?!null)(\S+) clip=walk_civi mode=rigid bound=(\d+) skinnedGeometries=0 rigid=(\d+) unsupported=0 bones=0 buffers=0 uploadedVertices=0 rootLock=yes bindDelta=0")
+        "World-Skin: actors=1 model=(?!null)(\S+) clip=walk_civi mode=rigid bound=(\d+) skinnedGeometries=0 rigid=(\d+) unsupported=0 bones=0 buffers=0 uploadedVertices=0 rootLock=yes lift=[\d.]+ bindDelta=0")
     if (-not $skin.Success) { throw "III animated ped did not report a rigid pose: $text" }
     if ([int]$skin.Groups[3].Value -le 0) { throw "III animated ped has no rigid atomics: $($skin.Value)" }
     $final = [regex]::Match($text,
@@ -720,7 +720,7 @@ function Test-SkinnedActor([string]$viceCityRoot) {
     $text = [string]::Join("`n", $logs[0])
     # A split-skin ped must deform every vertex and rewrite its private vertex buffer per frame.
     $skin = [regex]::Match($text,
-        "World-Skin: actors=1 model=fireman clip=WALK_civi mode=skinned bound=(\d+) skinnedGeometries=1 rigid=0 unsupported=0 bones=(\d+) buffers=1 uploadedVertices=855 rootLock=yes bindDelta=0")
+        "World-Skin: actors=1 model=fireman clip=WALK_civi mode=skinned bound=(\d+) skinnedGeometries=1 rigid=0 unsupported=0 bones=(\d+) buffers=1 uploadedVertices=855 rootLock=yes lift=[\d.]+ bindDelta=0")
     if (-not $skin.Success) { throw "VC skinned ped did not bind: $text" }
     if ([int]$skin.Groups[2].Value -le 0) { throw "VC skinned ped has no bones: $($skin.Value)" }
     $final = [regex]::Match($text,
