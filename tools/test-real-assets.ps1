@@ -346,6 +346,15 @@ try {
                 $ifpPlay -notmatch "mover=\(0,0,0\) speed=0") {
                 throw "VC WALK_civi playback did not advance, wrap seamlessly and stay in place."
             }
+            # Blending: weight 0 must reproduce clip A exactly, 0.5 must sit between the two poses.
+            $blendZero = Invoke-Case "VC clip blend weight 0" $net40 ($common + @("--img", "MODELS/GTA3.IMG", "--ifp", "ANIM/ped.ifp", "--ifp-model", "IMG:FIREMAN.DFF", "--ifp-animation", "WALK_civi", "--ifp-time", "0.4", "--ifp-blend", "run_civi", "--ifp-blend-weight", "0", "--ticks", "0")) $false
+            $blendHalf = Invoke-Case "VC clip blend weight 0.5" $net40 ($common + @("--img", "MODELS/GTA3.IMG", "--ifp", "ANIM/ped.ifp", "--ifp-model", "IMG:FIREMAN.DFF", "--ifp-animation", "WALK_civi", "--ifp-time", "0.4", "--ifp-blend", "run_civi", "--ifp-blend-weight", "0.5", "--ticks", "0")) $false
+            if ($blendZero -notmatch "IFP-Blend: model=IMG:FIREMAN\.DFF a=WALK_civi b=run_civi weight=0 frames=25 bound=22 maxShift=0 ") {
+                throw "Blend weight 0 must reproduce clip A exactly."
+            }
+            if ($blendHalf -notmatch "IFP-Blend: .* weight=0\.5 frames=25 bound=22 maxShift=1\.4778") {
+                throw "Blend weight 0.5 does not sit between the walk and run poses."
+            }
         }
         if ($game -eq "iii") {
             $animated = Invoke-Case "III animated peds" $net40 ($common + @("--standard", "--img", "MODELS/GTA3.IMG", "--ifp", "ANIM/ped.ifp", "--ifp-animation", "walk_civi", "--animate-actors", "--spawn-peds", "4", "--ticks", "120")) $false

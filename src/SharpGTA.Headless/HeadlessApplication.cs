@@ -1491,6 +1491,21 @@ namespace SharpGTA.Headless
             return null;
         }
 
+        private static string DescribeBounds(DffDocument document)
+        {
+            List<GeometryRenderData> atomics = new List<GeometryRenderData>();
+            for (int i = 0; i < document.Clumps.Length; i++)
+                atomics.AddRange(DffRenderConverter.ConvertClump(document.Clumps[i], "dff"));
+            Matrix[] transforms = DffFrameTransforms.ResolveAll(document);
+            if (atomics.Count == 0 || transforms.Length != atomics.Count)
+                return "bounds=none";
+            BoundingBox bounds = DffRenderSceneBuilder.ComputeBounds(atomics.ToArray(), transforms);
+            Vector3 size = new Vector3(bounds.Max.X - bounds.Min.X, bounds.Max.Y - bounds.Min.Y,
+                bounds.Max.Z - bounds.Min.Z);
+            return "bounds=" + FormatVector(bounds.Min) + ".." + FormatVector(bounds.Max) +
+                " size=" + FormatVector(size);
+        }
+
         private static void WriteDff(string source, DffDocument document, TextWriter output)
         {
             int geometries = 0;
@@ -1552,7 +1567,8 @@ namespace SharpGTA.Headless
                 " skins=" + skins.ToString(CultureInfo.InvariantCulture) +
                 " hanim=" + hierarchies.ToString(CultureInfo.InvariantCulture) +
                 " matfx=" + matFx.ToString(CultureInfo.InvariantCulture) +
-                " atomicMatfx=" + atomicMatFx.ToString(CultureInfo.InvariantCulture));
+                " atomicMatfx=" + atomicMatFx.ToString(CultureInfo.InvariantCulture) +
+                " " + DescribeBounds(document));
         }
 
         private static void CountChunks(RenderWareChunk chunk, int level, ref int count, ref int depth)
