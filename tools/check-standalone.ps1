@@ -65,7 +65,8 @@ try {
         "SharpGTA.D3D9.exe", "SharpGTA.D3D9.exe.config", "SharpGTA.D3D9.pdb",
         "SharpGTA.Core.dll", "SharpGTA.Core.pdb",
         "SharpGTA.Presentation.dll", "SharpGTA.Presentation.pdb",
-        "SharpGTA.Games.III.dll", "SharpGTA.Games.III.pdb"
+        "SharpGTA.Games.III.dll", "SharpGTA.Games.III.pdb",
+        "SharpGTA.Games.VC.dll", "SharpGTA.Games.VC.pdb"
     )
     Get-ChildItem $d3d9Shipping -File | ForEach-Object {
         if ($d3d9Allowed -notcontains $_.Name) {
