@@ -9,6 +9,10 @@
 
 ## Golden summary текущих деревьев
 
+**Это локальные референсные варианты, не спецификация для всех изданий.** Другие переводы, редакции и моды могут давать иные counts; test script проверяет инварианты и успешное чтение, а не требует эти числа от любого пользовательского дерева.
+
+### Каталоги, данные и текст
+
 | Проверка | GTA III | GTA Vice City |
 |---|---:|---:|
 | DAT | 2 | 2 |
@@ -20,11 +24,23 @@
 | IDE models | 3081 | 4418 |
 | COLL models loaded | 2982 | 4245 |
 | Static IPL instances | 8689 | 9114 |
+| GXT main keys | 2649 | 2449 |
+| GXT mission tables | 0 | 78 |
+
+### Зоны и culling
+
+| Проверка | GTA III | GTA Vice City |
+|---|---:|---:|
 | Navigation zones (without root) | 42 | 12 |
 | Information zones (without root) | 42 (shared array) | 165 |
 | Map zones (without root) | 21 | 33 |
 | Cull zones | 744 | 631 |
 | Occlusion volumes | 0 | 344 |
+
+### Path data и граф
+
+| Проверка | GTA III | GTA Vice City |
+|---|---:|---:|
 | Path groups / nodes | 870 / 10440 | 1957 / 23484 |
 | Detached / water path groups | 0 / 0 | 1957 / 108 |
 | Unresolved attached path groups | 34 | 0 |
@@ -32,15 +48,29 @@
 | Path graph nodes (car / ped / water) | 4947 (1971 / 2976 / 0) | 9642 (2973 / 6291 / 378) |
 | Path graph adjacency entries | 10272 | 20350 |
 | Cross-tile crossings / unpaired externals | 3200 / 325 | 2456 / 178 |
+| Path graph extern slots / empty slots | 6726 / 14691 | 5090 / 8752 |
 | `CCarPathLink` entries / lane fallbacks | 2079 / 4 | 3064 / 4 |
 | Links flagged `bCrossesRoad` | 512 | 36 |
+| Car lanes per direction (max left / max right) | 2 / 2 (1209 multi-lane links, 573 one-way) | 3 / 3 (231 multi-lane links, 629 one-way) |
+| Path graph components (car / ped / water) | 109 (3 / 106 / 0) | 42 (4 / 32 / 6) |
+| Single-node components / largest component | 20 / 1967 | 0 / 5102 |
 | Path audit (`--verify-paths`) | consistent, longest 186.61, no long links | consistent, 26 long links (all water, max 329.02) |
 | Route probe (ground to 200 units away) | 26 hops, 728.49 units | 282 hops, 4847.98 units |
-| Car ground delta (preview / full map) | +0.46 max / −19.8 min (multi-level roads) | −0.72 max / −0.29 avg |
-| Car lanes per direction (max left / max right) | 2 / 2 (1209 multi-lane links, 573 one-way) | 3 / 3 (231 multi-lane links, 629 one-way) |
+| Nearest car node at the ground probe | 1969 `(808.9525,-942.0005,36.4859)` | 139 `(-833.21875,-565.6431,9.885688)` |
+| Nearest ped node at the ground probe | 2245 `(843.9595,-847.0115,14.0577)` | 9176 `(-863.1125,-571.675,10.0465622)` |
+
+### Трафик, светофоры и движение
+
+| Проверка | GTA III | GTA Vice City |
+|---|---:|---:|
 | Traffic lights scanned → signalled links (phase 1 / phase 2, direction-flagged) | 333 → 313 (161 / 152, 172) | 271 → 271 (155 / 116, 140) |
 | Light-controlled ped crossings (`bTrafficLight`) | 402 | 20 |
 | Ped waiting ticks (60 peds, 1200 / 3000 ticks) | 491 / 6953 | 0 (routes never reach a flagged crossing) |
+| Actor-ticks held at lights (8 cars / 4 cars, 3000 ticks) | 3177 | 1936 |
+| Actor-ticks held with car following (`VehicleGap`, 10 / 20 cars, 3000 ticks) | 4898 (completed 7) | 19555 (completed 6, 26 at 6000 ticks) |
+| Spawned actors, 120 ticks (`--spawn-cars 2 --spawn-peds 3`) | 5 actors, `vehicleModel=landstal pedModel=cop`, travelled 73.77 | 5 actors, `landstal`/`cop`, travelled 114 |
+| Car ground delta (preview / full map) | +0.46 max / −19.8 min (multi-level roads) | −0.72 max / −0.29 avg |
+| Car ground delta after lane offsets (`--spawn-cars 6`, 1200 ticks) | +0.309 max / −17.9 min | +0.115 max / −0.184 min |
 | `--walk 812 -936 36 1 0 3`, 120 ticks (hits / travelled) | 57 / 11.9, stopped by a railing | — |
 | `--walk 812 -936 36 1 0 3` with the two-ring body, 120 ticks | 83 / 11.85, same railing | — |
 | `--walk 812 -936 36 1 0 3` with actor collision, 120 ticks | 166 / 11.85, same railing | — |
@@ -48,18 +78,11 @@
 | `--walk 812 -900 60 0 1 3`, 10 / 60 ticks (fall) | 0 hits, z 58.78 → 19.33 while falling | — |
 | `--walk -864 -575 10 1 0 3`, 200 ticks (VC) | — | 0 hits / 20 units, z = 9.8875 |
 | `--play` + held W in the preview | `World-Play: model=cop`, `World-Play-Final: hits=0 travelled=0.53` | — |
-| Actor-ticks held at lights (8 cars / 4 cars, 3000 ticks) | 3177 | 1936 |
-| Actor-ticks held with car following (`VehicleGap`, 10 / 20 cars, 3000 ticks) | 4898 (completed 7) | 19555 (completed 6, 26 at 6000 ticks) |
-| Car ground delta after lane offsets (`--spawn-cars 6`, 1200 ticks) | +0.309 max / −17.9 min | +0.115 max / −0.184 min |
-| Spawned actors, 120 ticks (`--spawn-cars 2 --spawn-peds 3`) | 5 actors, `vehicleModel=landstal pedModel=cop`, travelled 73.77 | 5 actors, `landstal`/`cop`, travelled 114 |
-| Path graph extern slots / empty slots | 6726 / 14691 | 5090 / 8752 |
-| Path graph components (car / ped / water) | 109 (3 / 106 / 0) | 42 (4 / 32 / 6) |
-| Single-node components / largest component | 20 / 1967 | 0 / 5102 |
-| Unresolved path groups | 34 | 0 |
-| Nearest car node at the ground probe | 1969 `(808.9525,-942.0005,36.4859)` | 139 `(-833.21875,-565.6431,9.885688)` |
-| Nearest ped node at the ground probe | 2245 `(843.9595,-847.0115,14.0577)` | 9176 `(-863.1125,-571.675,10.0465622)` |
-| GXT main keys | 2649 | 2449 |
-| GXT mission tables | 0 | 78 |
+
+### DFF, TXD и renderer
+
+| Проверка | GTA III | GTA Vice City |
+|---|---:|---:|
 | `PLAYER.DFF` RW chunks | 329 | 103 |
 | RW nesting depth | 7 | 7 |
 | DFF entries scanned | 3138 | 4617 |
@@ -87,6 +110,11 @@
 | Uncompressed textures | 7686 | 28 |
 | DXT1 textures | 0 | 10846 |
 | DXT3 textures | 0 | 1149 |
+
+### IFP и анимации
+
+| Проверка | GTA III | GTA Vice City |
+|---|---:|---:|
 | IFP packages read | 1 | 1 |
 | IFP animations | 236 | 234 |
 | IFP sequences | 3746 | 5031 |
