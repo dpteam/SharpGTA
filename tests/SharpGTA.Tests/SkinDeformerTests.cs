@@ -70,6 +70,56 @@ namespace SharpGTA.Tests
         }
 
         [Test]
+        public void DeformsRenderVerticesWithoutTouchingColoursOrUvs()
+        {
+            DffClump clump = TwoBoneClump();
+            DffSkin skin;
+            DffGeometry geometry = TwoBoneGeometry(false, out skin);
+            geometry.MorphTargets[0].Normals = new[]
+            {
+                new Vector3(0.0f, 0.0f, 1.0f), new Vector3(0.0f, 0.0f, 1.0f)
+            };
+            DffColor[] colours = new[]
+            {
+                new DffColor(10, 20, 30, 255), new DffColor(40, 50, 60, 255)
+            };
+            geometry.PrelitColors = colours;
+            geometry.TexCoords = new[] { new[] { new Vector2(0.0f, 0.0f), new Vector2(1.0f, 1.0f) } };
+
+            GeometryRenderData render = DffRenderConverter.ConvertSingleGeometry(geometry, "ped");
+            Assert.Equal(2, render.Vertices.Length);
+            SkinBinding binding = SkinBinding.Bind(clump, skin);
+            Matrix[] bones = binding.ComputeBoneMatrices(SkinDeformer.ResolveRestWorld(clump));
+            RenderVertex[] deformed = SkinDeformer.DeformRenderVertices(render.Vertices, geometry, skin, bones);
+
+            for (int i = 0; i < render.Vertices.Length; i++)
+            {
+                // The bind pose reproduces the geometry, and colour/UV survive the copy.
+                Assert.Near(render.Vertices[i].Position.X, deformed[i].Position.X, 1e-4f);
+                Assert.Near(render.Vertices[i].Position.Z, deformed[i].Position.Z, 1e-4f);
+                Assert.Equal(render.Vertices[i].ColorRgba, deformed[i].ColorRgba);
+                Assert.Near(render.Vertices[i].Uv.X, deformed[i].Uv.X, 1e-6f);
+                Assert.Near(render.Vertices[i].Uv.Y, deformed[i].Uv.Y, 1e-6f);
+                Assert.Near(1.0f, deformed[i].Normal.Z, 1e-4f);
+            }
+        }
+
+        [Test]
+        public void RejectsRenderVertexCountsThatDifferFromTheGeometry()
+        {
+            DffClump clump = TwoBoneClump();
+            DffSkin skin;
+            DffGeometry geometry = TwoBoneGeometry(false, out skin);
+            Matrix[] bones = SkinBinding.Bind(clump, skin)
+                .ComputeBoneMatrices(SkinDeformer.ResolveRestWorld(clump));
+            RenderVertex[] shortList = new RenderVertex[1];
+            Assert.Throws<AssetFormatException>(delegate
+            {
+                SkinDeformer.DeformRenderVertices(shortList, geometry, skin, bones);
+            });
+        }
+
+        [Test]
         public void RejectsSkinsThatDoNotCoverTheVertices()
         {
             DffClump clump = TwoBoneClump();
@@ -158,6 +208,9 @@ namespace SharpGTA.Tests
             target.Vertices = new[] { new Vector3(0.0f, 0.0f, 0.5f), new Vector3(0.5f, 0.0f, 1.0f) };
             DffGeometry geometry = new DffGeometry();
             geometry.MorphTargets = new DffMorphTarget[] { target };
+            geometry.Meshes = new DffMesh[0];
+            geometry.Materials = new DffMaterial[0];
+            geometry.TexCoords = new Vector2[0][];
 
             skin = GetValidSkin();
             skin.IsOldFormat = oldFormat;

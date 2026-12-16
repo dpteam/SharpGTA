@@ -300,6 +300,49 @@ namespace SharpGTA.Rendering
             return result;
         }
 
+        /// <summary>
+        /// Deformed render vertices for one geometry. Render vertices are one-to-one with the geometry
+        /// vertices (`DffRenderConverter` copies position `i` to vertex `i`), so the skinned positions
+        /// and normals can be written straight back while colours and UVs stay untouched.
+        /// </summary>
+        public static RenderVertex[] DeformRenderVertices(RenderVertex[] source, DffGeometry geometry,
+            DffSkin skin, Matrix[] boneMatrices)
+        {
+            if (source == null)
+                throw new ArgumentNullException("source");
+            if (geometry == null)
+                throw new ArgumentNullException("geometry");
+            Vector3[] positions = DeformPositions(geometry, skin, boneMatrices);
+            Vector3[] normals = HasNormals(geometry)
+                ? DeformNormals(geometry, skin, boneMatrices)
+                : null;
+            if (positions.Length != source.Length)
+            {
+                throw new AssetFormatException(
+                    "Geometry vertex count differs from the render vertex list.");
+            }
+            RenderVertex[] result = new RenderVertex[source.Length];
+            for (int i = 0; i < source.Length; i++)
+            {
+                RenderVertex vertex = source[i];
+                vertex.Position = positions[i];
+                if (normals != null)
+                    vertex.Normal = normals[i];
+                result[i] = vertex;
+            }
+            return result;
+        }
+
+        /// <summary>True when the geometry carries normals to deform.</summary>
+        public static bool HasNormals(DffGeometry geometry)
+        {
+            if (geometry == null)
+                throw new ArgumentNullException("geometry");
+            return geometry.MorphTargets != null && geometry.MorphTargets.Length != 0 &&
+                geometry.MorphTargets[0] != null && geometry.MorphTargets[0].Normals != null &&
+                geometry.MorphTargets[0].Normals.Length != 0;
+        }
+
         /// <summary>Skinned positions for one geometry; vertices without a skin are returned as-is.</summary>
         public static Vector3[] DeformPositions(DffGeometry geometry, Matrix[] boneMatrices)
         {
