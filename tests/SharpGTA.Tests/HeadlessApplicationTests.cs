@@ -562,6 +562,136 @@ namespace SharpGTA.Tests
             }
         }
 
+        /// <summary>
+        /// Same synthetic map, but with a wide slab whose top is three units below the spawn
+        /// plane, so `--spawn-objects` really falls and lands instead of drifting in the air.
+        /// </summary>
+        private static void CreateObjectGroundTree(TemporaryDirectory temporary)
+        {
+            temporary.WriteBytes("MODELS/GTA3.DIR", new byte[0]);
+            temporary.WriteBytes("MODELS/GTA3.IMG", new byte[0]);
+            temporary.WriteText("DATA/A.IDE", "objs\n1, ground, generic, 1, 100, 0\nend\n");
+            temporary.WriteBytes("DATA/A.COL", WorldTestAssets.CreateBoxCollision("ground", 20.0f, -4.0f, -3.0f));
+            // The spawn line runs from x = -900 eastwards with a slow drift on Y, so the slab
+            // is centred on it and forty units across.
+            temporary.WriteText("DATA/A.IPL", "inst\n1, ground, -898, 1, 0, 1, 1, 1, 0, 0, 1, 1\nend\n");
+            temporary.WriteText("DATA/DEFAULT.DAT", "IDE DATA/A.IDE\nCOLFILE 0 DATA/A.COL\nIPL DATA/A.IPL\n");
+            temporary.WriteText("DATA/GTA3.DAT", "# empty main\n");
+        }
+
+        [Test]
+        public void ObjectPhysicsLandsSpawnedObjectsAndIsDeterministic()
+        {
+            using (TemporaryDirectory temporary = new TemporaryDirectory())
+            {
+                CreateObjectGroundTree(temporary);
+                string[] args =
+                {
+                    "--root", temporary.Path, "--standard", "--spawn-objects", "3",
+                    "--object-physics", "--ticks", "120"
+                };
+                string first;
+                string error;
+                Assert.Equal(0, Invoke(args, out first, out error), error);
+                string second;
+                Assert.Equal(0, Invoke(args, out second, out error), error);
+                Assert.Equal(first, second);
+
+                // The objects still drift horizontally through DynamicEntityModule.
+                Assert.True(first.IndexOf("Dynamic: requested=3 alive=3 objects=3 rejected=0",
+                    StringComparison.Ordinal) >= 0, first);
+
+                System.Text.RegularExpressions.Match physics =
+                    System.Text.RegularExpressions.Regex.Match(first,
+                        "World-Physics: objects=3 airborne=(\\d+) grounded=(\\d+) maxFall=([\\d.]+) " +
+                        "maxPenetration=([\\d.]+) noGround=(\\d+)");
+                Assert.True(physics.Success, first);
+                Assert.Equal(0, ParseInt(physics.Groups[1].Value));
+                Assert.Equal(3, ParseInt(physics.Groups[2].Value));
+                Assert.Equal(0, ParseInt(physics.Groups[5].Value));
+                Assert.Near(0.0f, ParseFloat(physics.Groups[4].Value), 0.0001f);
+
+                System.Text.RegularExpressions.Match final =
+                    System.Text.RegularExpressions.Regex.Match(first,
+                        "World-Physics-Final: objects=3 grounded=3 airborne=0 rest=3 noGround=0 " +
+                        "landings=3 snapped=0 fellTicks=(\\d+) maxFall=([\\d.]+) maxFallSpeed=([\\d.]+) " +
+                        "maxPenetration=([\\d.]+)");
+                Assert.True(final.Success, first);
+                Assert.True(ParseInt(final.Groups[1].Value) > 0, "nothing fell: " + final.Value);
+                // Three units of fall from the spawn plane to the slab.
+                Assert.Near(3.0f, ParseFloat(final.Groups[2].Value), 0.01f);
+                Assert.True(ParseFloat(final.Groups[3].Value) > 0.0f);
+                Assert.Near(0.0f, ParseFloat(final.Groups[4].Value), 0.0001f);
+
+                // Every object sits exactly on the slab, not above it and not inside it.
+                Assert.True(System.Text.RegularExpressions.Regex.IsMatch(first,
+                    "first=\\(-?[\\d.]+, ?-?[\\d.]+, ?-3\\) last=\\(-?[\\d.]+, ?-?[\\d.]+, ?-3\\)"), first);
+
+                // Without the flag nothing changes: no physics module, no diagnostic line.
+                string plain;
+                Assert.Equal(0, Invoke(new string[] { "--root", temporary.Path, "--standard",
+                    "--spawn-objects", "3", "--ticks", "120" }, out plain, out error), error);
+                Assert.False(plain.Contains("World-Physics"), plain);
+                Assert.True(System.Text.RegularExpressions.Regex.IsMatch(plain,
+                    "first=\\(-?[\\d.]+, ?-?[\\d.]+, ?0\\)"), plain);
+            }
+        }
+
+        [Test]
+        public void ObjectPhysicsRequiresASpawn()
+        {
+            string output;
+            string error;
+            Assert.Equal(2, Invoke(new string[] { "--object-physics" }, out output, out error));
+            Assert.True(error.IndexOf("--object-physics requires --spawn-objects",
+                StringComparison.Ordinal) >= 0, error);
+            Assert.Equal(2, Invoke(new string[] { "--spawn-at", "1", "2", "3" }, out output, out error));
+            Assert.True(error.IndexOf("--spawn-at requires --spawn-objects",
+                StringComparison.Ordinal) >= 0, error);
+            Assert.Equal(2, Invoke(new string[] { "--spawn-objects", "1", "--spawn-at", "1", "2" },
+                out output, out error));
+        }
+
+        /// <summary>
+        /// `--spawn-at` puts the line where the caller asked, which is how a fall onto a real
+        /// map is probed: thirteen units down to the slab in this synthetic tree.
+        /// </summary>
+        [Test]
+        public void ObjectPhysicsSpawnsWhereAskedAndLands()
+        {
+            using (TemporaryDirectory temporary = new TemporaryDirectory())
+            {
+                CreateObjectGroundTree(temporary);
+                string output;
+                string error;
+                Assert.Equal(0, Invoke(new string[] { "--root", temporary.Path, "--standard",
+                    "--spawn-objects", "2", "--spawn-at", "-898", "1", "10", "--object-physics",
+                    "--ticks", "120" }, out output, out error), error);
+
+                System.Text.RegularExpressions.Match final =
+                    System.Text.RegularExpressions.Regex.Match(output,
+                        "World-Physics-Final: objects=2 grounded=2 airborne=0 rest=2 noGround=0 " +
+                        "landings=2 snapped=0 fellTicks=(\\d+) maxFall=([\\d.]+) maxFallSpeed=([\\d.]+) " +
+                        "maxPenetration=([\\d.]+)");
+                Assert.True(final.Success, output);
+                Assert.True(ParseInt(final.Groups[1].Value) > 0, final.Value);
+                Assert.Near(13.0f, ParseFloat(final.Groups[2].Value), 0.01f);
+                Assert.Near(0.0f, ParseFloat(final.Groups[4].Value), 0.0001f);
+                Assert.True(System.Text.RegularExpressions.Regex.IsMatch(output,
+                    "first=\\(-894\\.001, ?[\\d.]+, ?-3\\)"), output);
+            }
+        }
+
+        private static int ParseInt(string value)
+        {
+            return int.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        private static float ParseFloat(string value)
+        {
+            return float.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         private static int CountOccurrences(string text, string value)
         {
             int count = 0;

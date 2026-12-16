@@ -209,7 +209,8 @@ Empty placeholders III — `plaster.dff`, `g.dff`, `stu_man.dff`, `stu_wom.dff`;
 - [x] `WorldEntity` как общий base для `StaticInstance` и `DynamicEntity`, handle'ы per-pool.
 - [x] `DynamicEntityModule`: линейное движение, перенос между секторами, `IStateSerializable` и участие в `ComputeStateHash`.
 - [~] Dynamic entities рисуются в preview (`--spawn`) теми же streamed model/TXD slots.
-- [ ] `CPhysical`, collision response, moving entities, vertical line/LOS, dynamic objects.
+- [x] `ObjectPhysicsModule` (`--object-physics`, `--spawn-at`): вертикаль как `CPhysical::ApplyGravity`, приземление на COLL с покоем без дребезга, `noGround` над пустотой, состояние в `ComputeStateHash`.
+- [ ] `CPhysical`, collision response, moving entities, vertical line/LOS: горизонтальных коллизий, трения, отскока и реакции на другие entity у objects нет.
 - [ ] Dynamic/entity LOD и gameplay streaming.
 
 Проверено на данных — пулы заполняются без overflow и с той же классификацией, что в оригинале:
@@ -221,6 +222,8 @@ Empty placeholders III — `plaster.dff`, `g.dff`, `stu_man.dff`, `stu_wom.dff`;
 | treadables | 1213/1214 | 0/1 |
 | objects | 0/450 | 0/460 |
 | rejected | 0 | 0 |
+
+Вертикальная физика objects (`--object-physics`, 120 тиков): III `--spawn-at 812 -900 40` — 3/3 приземлились, падение 30.4 unit, `airborne=0 airborne_ticks≈52` на объект, `maxPenetration=0`; VC `--spawn-at -864 -575 30` — 5/5 приземлились, падение 20.1 unit, `airborne=0`, `maxPenetration=0`. На дефолтной линии спавна III (`-900…-884`) часть точек вообще без COLL (обрыв в воду): там `noGround`, падение до safety floor.
 
 ### 2.3 Path graph
 
