@@ -56,49 +56,15 @@ jobs:
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/check-xp.ps1
 
-      - name: Package net40 artifact
+      - name: Package net40 release
         shell: powershell
-        run: |
-          New-Item -ItemType Directory -Force artifacts/package/docs | Out-Null
-          Copy-Item src/SharpGTA.Headless/bin/Release/net40/* artifacts/package/
-          Copy-Item src/SharpGTA.D3D9/bin/Release/net40/* artifacts/package/
-          Copy-Item src/SharpGTA.Launcher/bin/Release/net40/* artifacts/package/
-          Copy-Item README.md,NOTICE.md artifacts/package/
-          Copy-Item docs/REAL-ASSETS.md,docs/CI.md,docs/ROADMAP.md artifacts/package/docs/
-          if (Test-Path artifacts/package/SharpGTA.Headless.runtimeconfig.json) {
-            throw "Unexpected modern runtime config in net40 artifact."
-          }
-          powershell -NoProfile -ExecutionPolicy Bypass -File tools/package-artifact.ps1 -Directory artifacts/package -ExecutableName SharpGTA.Headless.exe
-          Compress-Archive -Path artifacts/package/* -DestinationPath artifacts/SharpGTA-net40-Windows.zip -Force
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/package-release.ps1
 
-      - name: Upload net40 Windows build
+      - name: Upload net40 Windows release
         uses: actions/upload-artifact@v4
         with:
           name: SharpGTA-net40-Windows
-          path: |
-            artifacts/package/
-            artifacts/SharpGTA-net40-Windows.zip
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Upload source and test documentation
-        uses: actions/upload-artifact@v4
-        with:
-          name: SharpGTA-Source
-          path: |
-            README.md
-            PROMPT.md
-            AGENTS.md
-            NOTICE.md
-            src/
-            tests/
-            docs/
-            tools/
-            !**/bin/**
-            !**/obj/**
-            global.json
-            NuGet.Config
-            Directory.Build.props
-            SharpGTA.sln
+          # Один каталог с одним корнем SharpGTA/: внутри нет вложенных zip и дублей путей.
+          path: artifacts/release/
           if-no-files-found: error
           retention-days: 30
