@@ -697,6 +697,20 @@ namespace SharpGTA.D3D9
                                 CultureInfo.InvariantCulture) +
                             " rejected=" + dynamicRejected);
                     }
+                    if (dynamicCars > 0 || dynamicPeds > 0 || playerEntity != null)
+                    {
+                        // Spawned actors stand on their model origin lift, not in the road; the
+                        // numbers are printed so the placement is data instead of magic.
+                        string lifts = "World-Actor-Lift:";
+                        if (dynamicCars > 0)
+                            lifts += " car=" + dynamicCarModel + "/" + LiftText(dynamicCarModel);
+                        if (dynamicPeds > 0)
+                            lifts += " ped=" + dynamicPedModel + "/" + LiftText(dynamicPedModel);
+                        if (playerEntity != null)
+                            lifts += " player=" + playerEntity.Model.Name + "/" +
+                                LiftText(playerEntity.Model.Name);
+                        Console.WriteLine(lifts);
+                    }
                     Console.WriteLine("World-Time: hour=" + clock.Hours.ToString("00", CultureInfo.InvariantCulture) +
                         ":" + clock.Minutes.ToString("00", CultureInfo.InvariantCulture) +
                         " day=" + clock.DaysPassed +

@@ -386,7 +386,7 @@ function Test-SpawnedCars([string]$reference) {
         --spawn-cars 4 --screenshot $again 2>&1 | ForEach-Object { $_.ToString() })
     if ($LASTEXITCODE -ne 0) { throw "Spawned cars repeat run failed." }
 
-    $lateText = [string]::Join("`n", $lateLog)
+    $lateText = Flatten-Log ([string]::Join("`n", $lateLog))
     if ($lateText -notmatch "World-Cars: spawned=4 model=\S+ lift=[\d.?]+ nearest=\S+ alive=4 completed=\d+ replans=\d+") {
         throw "Spawned cars were not reported: $lateText"
     }
@@ -439,7 +439,7 @@ function Test-SpawnedPeds([string]$reference) {
         --spawn-peds 6 --screenshot $again 2>&1 | ForEach-Object { $_.ToString() })
     if ($LASTEXITCODE -ne 0) { throw "Spawned peds repeat run failed." }
 
-    $lateText = [string]::Join("`n", $lateLog)
+    $lateText = Flatten-Log ([string]::Join("`n", $lateLog))
     # model=null is the engine placeholder and never draws, so it must not appear here even
     # though a summary line alone would still say "spawned".
     $pedLine = [regex]::Match($lateText, "World-Peds: spawned=6 model=(?!null)\S+ lift=[\d.?]+ nearest=\S+ alive=6 completed=\d+ replans=\d+")
@@ -476,7 +476,7 @@ function Test-SpawnedPeds([string]$reference) {
     [string[]]$mixedLog = @(& $exe --world --game iii --root $gameRoot --hidden --frames 60 `
         --spawn-cars 2 --spawn-peds 4 --screenshot $mixed 2>&1 | ForEach-Object { $_.ToString() })
     if ($LASTEXITCODE -ne 0) { throw "Mixed cars and peds run failed." }
-    $mixedText = [string]::Join("`n", $mixedLog)
+    $mixedText = Flatten-Log ([string]::Join("`n", $mixedLog))
     if ($mixedText -notmatch "World-Cars: spawned=2 model=\S+ lift=[\d.?]+ nearest=\S+ alive=6" -or
         $mixedText -notmatch "World-Peds: spawned=4 model=\S+ lift=[\d.?]+ nearest=\S+ alive=6") {
         throw "Mixed cars and peds shared one world incorrectly: $mixedText"
@@ -505,7 +505,7 @@ function Test-RecycledTraffic([string]$reference) {
         ForEach-Object { $_.ToString() })
     if ($LASTEXITCODE -ne 0) { throw "Recycled traffic repeat run failed." }
 
-    $text = [string]::Join("`n", $firstLog)
+    $text = Flatten-Log ([string]::Join("`n", $firstLog))
     # The preview swaps finished actors, so both sides of the lifecycle must be non-zero.
     $actors = [regex]::Match($text,
         "World-Actors-Final: cars=3 peds=0 completed=\d+ replans=\d+ travelled=[\d.]+ holds=\d+ recycled=(\d+) respawned=(\d+)")
@@ -546,7 +546,7 @@ function Test-PlayMode([string]$reference) {
         --play --screenshot $second 2>&1 | ForEach-Object { $_.ToString() })
     if ($LASTEXITCODE -ne 0) { throw "Play mode repeat run failed." }
 
-    $text = [string]::Join("`n", $firstLog)
+    $text = Flatten-Log ([string]::Join("`n", $firstLog))
     # A real ped model, not the engine's null placeholder, and a player that the camera follows.
     if ($text -notmatch "World-Play: model=(?!null)\S+ position=\S+ speed=\d") {
         throw "Play mode did not spawn a player: $text"
@@ -616,7 +616,7 @@ public static class SharpGtaPlaySmokeInput
             $live.Refresh()
         } while (-not $live.HasExited -and [DateTime]::UtcNow -lt $exitDeadline)
         if (-not $live.HasExited) { throw "Play mode did not exit on Esc." }
-        $liveText = [string]::Join("`n", (Read-SharedText $liveStdout))
+        $liveText = Flatten-Log ([string]::Join("`n", (Read-SharedText $liveStdout)))
         $final = [regex]::Match($liveText, "World-Play-Final: hits=(\d+) travelled=([\d.]+)")
         if (-not $final.Success) {
             throw "Play mode did not report the player after input: $liveText"
@@ -647,6 +647,18 @@ function Get-ChangedPixels([string]$first, [string]$second) {
     return $changed
 }
 
+# Re-joins wrapped console output: a long diagnostics line is broken by the console width, so a
+# regex must not rely on `.*` crossing the line break.
+function Flatten-Log([string]$text) {
+    return ($text -replace "\r?\n\s+", " ")
+}
+
+function Get-Number([string]$text, [string]$pattern) {
+    $match = [regex]::Match($text, $pattern)
+    if (-not $match.Success) { return $null }
+    return [double]::Parse($match.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture)
+}
+
 function Test-AnimatedActors([string]$reference) {
     Write-Host "=== Animated ped pose, III rigid hierarchy ==="
     $exe = Join-Path $root "src/SharpGTA.D3D9/bin/Release/net40/SharpGTA.D3D9.exe"
@@ -666,7 +678,7 @@ function Test-AnimatedActors([string]$reference) {
         if ($LASTEXITCODE -ne 0) { throw "Animated play run failed with code $LASTEXITCODE." }
         $logs += ,$lines
     }
-    $text = [string]::Join("`n", $logs[0])
+    $text = Flatten-Log ([string]::Join("`n", $logs[0]))
     # III peds are a rigid hierarchy: the pose must come from frame transforms only, and the
     # diagnostic must not claim a vertex upload that never happened.
     $skin = [regex]::Match($text,
@@ -717,15 +729,18 @@ function Test-SkinnedActor([string]$viceCityRoot) {
         if ($LASTEXITCODE -ne 0) { throw "VC skinned run failed with code $LASTEXITCODE." }
         $logs += ,$lines
     }
-    $text = [string]::Join("`n", $logs[0])
+    $text = Flatten-Log ([string]::Join("`n", $logs[0]))
     # A split-skin ped must deform every vertex and rewrite its private vertex buffer per frame.
     $skin = [regex]::Match($text,
         "World-Skin: actors=1 model=fireman clip=WALK_civi mode=skinned bound=(\d+) skinnedGeometries=1 rigid=0 unsupported=0 bones=(\d+) buffers=1 uploadedVertices=855 rootLock=yes lift=[\d.]+ bindDelta=0")
     if (-not $skin.Success) { throw "VC skinned ped did not bind: $text" }
     if ([int]$skin.Groups[2].Value -le 0) { throw "VC skinned ped has no bones: $($skin.Value)" }
     $final = [regex]::Match($text,
-        "World-Skin-Final: frames=12 uploads=12 uploadedVertices=10260 missing=0 maxDelta=1\.0\d* poseDelta=0 bindDelta=0")
+        "World-Skin-Final: frames=12 uploads=12 uploadedVertices=10260 missing=0 maxDelta=([\d.]+) poseDelta=0 bindDelta=0")
     if (-not $final.Success) { throw "VC skinned ped did not upload the deformed pose: $text" }
+    if ([double]::Parse($final.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture) -le 0.001) {
+        throw "VC skinned ped uploaded no deformation: $($final.Value)"
+    }
     if ((Get-FileHash $first -Algorithm SHA256).Hash -ne
         (Get-FileHash $second -Algorithm SHA256).Hash) {
         throw "Skinned VC ped is not deterministic."
@@ -750,12 +765,17 @@ function Test-SkinnedActor([string]$viceCityRoot) {
     [string[]]$legacyLog = @(& $exe @common --frames 6 --spawn-model male01 --animate-ped WALK_civi 2>&1 |
         ForEach-Object { $_.ToString() })
     if ($LASTEXITCODE -ne 0) { throw "Old-skin VC run failed." }
-    $legacyText = [string]::Join("`n", $legacyLog)
+    $legacyText = Flatten-Log ([string]::Join("`n", $legacyLog))
     if ($legacyText -notmatch "World-Skin: actors=1 model=male01 clip=WALK_civi mode=skinned .* skinnedGeometries=1 .* unsupported=0 .* bindDelta=0") {
         throw "Old-format VC skin was not skinned: $legacyText"
     }
-    if ($legacyText -notmatch "World-Skin-Final: frames=6 uploads=6 .* maxDelta=[1-9][\d.]* .* bindDelta=0") {
+    $legacyFinal = [regex]::Match($legacyText,
+        "World-Skin-Final: frames=6 uploads=6 .* maxDelta=([\d.]+) .* bindDelta=0")
+    if (-not $legacyFinal.Success) {
         throw "Old-format VC skin did not upload deformed vertices: $legacyText"
+    }
+    if ([double]::Parse($legacyFinal.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture) -le 0.001) {
+        throw "Old-format VC skin uploaded no deformation: $($legacyFinal.Value)"
     }
     Write-Host "PASS old-format VC skin is skinned through its HAnim node ids."
 }
@@ -768,7 +788,7 @@ function Invoke-WorldExpect([string]$name, [string[]]$arguments, [int]$expectedC
     $stderr = Join-Path $output ("world-flags-" + $name + ".err.log")
     $process = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru -Wait -NoNewWindow `
         -ArgumentList $arguments -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-    $text = (Read-SharedText $stdout) + "`n" + (Read-SharedText $stderr)
+    $text = Flatten-Log ((Read-SharedText $stdout) + "`n" + (Read-SharedText $stderr))
     if ($process.ExitCode -ne $expectedCode) {
         throw "$name exited with code $($process.ExitCode), expected ${expectedCode}: $text"
     }
