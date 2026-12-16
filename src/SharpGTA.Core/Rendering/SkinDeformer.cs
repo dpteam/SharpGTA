@@ -8,19 +8,52 @@ namespace SharpGTA.Rendering
 {
     /// <summary>
     /// A skin's bone-to-frame map, resolved once from the bind pose. Skin bone `i` is hierarchy node
-    /// `i`, but a DFF stores node ids only in the HAnim plugin of the hierarchy parent frame and the
-    /// VC ped frame list is not in node order, so the mapping is read back from the bind matrices
-    /// themselves: `inverse(inverseMatrix[b])` is bone b's bind transform, i.e. exactly one frame's
-    /// bind transform. Ambiguity or a missing match throws instead of guessing.
+    /// `i`, and a DFF names every node twice: the HAnim plugin of the hierarchy parent frame holds
+    /// the node id list, while every other frame carries the id of its own node in the `id` field of
+    /// its HAnim plugin. That id is what `HIERNODEID` returns in the original, so it is the primary
+    /// key here; the game's `<see cref="IPedBoneTable"/>` name (`ConvertBoneTag2BoneName`) is the
+    /// fallback for frames that carry no HAnim plugin at all. Without a table the mapping is read
+    /// back from the bind matrices themselves, which is exact for both skin formats and throws
+    /// instead of guessing when nothing matches.
     /// </summary>
     public sealed class SkinBinding
     {
         public DffClump Clump { get; private set; }
         public DffSkin Skin { get; private set; }
         public int[] BoneFrames { get; private set; }
+
+        /// <summary>Frame that holds the HAnim plugin; diagnostics only.</summary>
         public int HierarchyParent { get; private set; }
 
+        /// <summary>
+        /// Frame whose space the bind matrices live in: the frame of the atomic the skin belongs
+        /// to, which is what librw divides the bone matrices by (`invAtomicLTM`). It is not the
+        /// HAnim parent frame - on the VC ped models the atomic hangs off the clump root while the
+        /// HAnim hierarchy starts one frame lower, and the two spaces differ by that frame's
+        /// rotation.
+        /// </summary>
+        public int ReferenceFrame { get; private set; }
+
+        /// <summary>Bone tag table used to resolve node ids; null when bones were matched by matrices.</summary>
+        public IPedBoneTable Bones { get; private set; }
+
+        /// <summary>
+        /// Binds without a bone table: the mapping is read back from the bind matrices. This is the
+        /// honest result for a clump whose game is unknown, because node ids are raw numbers that
+        /// III and VC do not share.
+        /// </summary>
         public static SkinBinding Bind(DffClump clump, DffSkin skin)
+        {
+            return Bind(clump, skin, null);
+        }
+
+        /// <summary>
+        /// Binds with the game's ped bone table: bone `i` is HAnim node `i`, the node id picks the
+        /// frame that reports the same id, and the bone-table name is the fallback for a frame that
+        /// has no HAnim plugin. Both name matching (`ASCII` case-insensitive) and the bind-matrix
+        /// check that disambiguates duplicated node ids are done by <see cref="SkinDeformer"/>.
+        /// </summary>
+        public static SkinBinding Bind(DffClump clump, DffSkin skin, IPedBoneTable bones)
         {
             if (clump == null)
                 throw new ArgumentNullException("clump");
@@ -34,12 +67,19 @@ namespace SharpGTA.Rendering
             SkinBinding binding = new SkinBinding();
             binding.Clump = clump;
             binding.Skin = skin;
+            binding.Bones = bones;
             binding.HierarchyParent = SkinDeformer.FindHierarchyParent(clump, skin);
+            binding.ReferenceFrame = SkinDeformer.FindSkinFrame(clump, skin);
+            if (binding.ReferenceFrame < 0)
+                binding.ReferenceFrame = binding.HierarchyParent;
+            if (skin.IsLegacyAtomic)
+            {
+                binding.BoneFrames = LegacyBoneFrames(skin, clump.Frames.Length);
+                return binding;
+            }
             Matrix[] rest = SkinDeformer.ResolveRestWorld(clump);
-            Matrix[] relative = SkinDeformer.RelativeTo(rest, binding.HierarchyParent);
-            binding.BoneFrames = skin.IsLegacyAtomic
-                ? LegacyBoneFrames(skin, relative.Length)
-                : SkinDeformer.MatchBoneFrames(skin, relative);
+            Matrix[] relative = SkinDeformer.RelativeTo(rest, binding.ReferenceFrame);
+            binding.BoneFrames = SkinDeformer.ResolveBoneFrames(clump, skin, relative, bones);
             return binding;
         }
 
@@ -50,7 +90,7 @@ namespace SharpGTA.Rendering
                 throw new ArgumentNullException("frameWorld");
             if (frameWorld.Length != Clump.Frames.Length)
                 throw new ArgumentException("Frame transforms do not cover the clump.", "frameWorld");
-            Matrix[] skeleton = SkinDeformer.RelativeTo(frameWorld, HierarchyParent);
+            Matrix[] skeleton = SkinDeformer.RelativeTo(frameWorld, ReferenceFrame);
             Matrix[] bones = new Matrix[Skin.NumBones];
             for (int i = 0; i < bones.Length; i++)
             {
@@ -133,18 +173,11 @@ namespace SharpGTA.Rendering
         }
 
         /// <summary>
-        /// Resolves which frame each skin bone drives. Skin bone `i` is hierarchy node `i`, but the
-        /// DFF only stores node ids in the HAnim plugin of the hierarchy parent frame — there is no
-        /// per-frame node index — and the frame list of the VC peds is not in node order. The bind
-        /// matrices resolve it unambiguously: `inverse(inverseMatrix[b])` is bone b's bind transform,
-        /// so bone b is the unused frame whose bind transform equals it. Anything ambiguous or
-        /// unmatched throws instead of guessing, and the headless `bindDelta` check re-verifies the
-        /// result by skinning the rest pose back onto the stored vertices.
-        /// </summary>
-        /// <summary>
-        /// The bind transform stored for a bone. Version 34003+ (`IsOldFormat == false`) stores the
-        /// inverse bind matrix; older skins store the bind matrix itself, which is why librw inverts
-        /// after reading a legacy skin.
+        /// The bind transform stored for a bone, i.e. bone space to skin space. A Skin plugin
+        /// stores the inverse bind matrix, both in the old (version &lt; 34003, `IsOldFormat`) and
+        /// in the split layout - librw reads the values as they are and only the legacy *Atomic*
+        /// Skin plugin stores the bind matrix itself, which librw inverts after reading. Skinning
+        /// has to use the values as the file gives them, and so does this accessor.
         /// </summary>
         public static Matrix BindMatrix(DffSkin skin, int bone)
         {
@@ -153,7 +186,7 @@ namespace SharpGTA.Rendering
             if (bone < 0 || bone >= skin.NumBones)
                 throw new ArgumentOutOfRangeException("bone");
             Matrix stored = ReadMatrix(skin.InverseMatrices, bone * 16);
-            return skin.IsOldFormat ? stored : InvertAffine(stored);
+            return skin.IsLegacyAtomic ? stored : InvertAffine(stored);
         }
 
         /// <summary>What skinning needs: model space to bone space.</summary>
@@ -164,9 +197,140 @@ namespace SharpGTA.Rendering
             if (bone < 0 || bone >= skin.NumBones)
                 throw new ArgumentOutOfRangeException("bone");
             Matrix stored = ReadMatrix(skin.InverseMatrices, bone * 16);
-            return skin.IsOldFormat ? InvertAffine(stored) : stored;
+            return skin.IsLegacyAtomic ? InvertAffine(stored) : stored;
         }
 
+        /// <summary>
+        /// Resolves bone `i` to a frame. With a bone table the HAnim node id decides - it is exactly
+        /// `HIERNODEID(hier, i)` in the original - and the ped bone name only fills in frames that
+        /// carry no HAnim plugin. Duplicated node ids (the VC cutscene camera model repeats two of
+        /// them) are separated by the bind matrices, which are unambiguous. Without a table the
+        /// mapping falls back to matching the bind matrices alone.
+        /// </summary>
+        public static int[] ResolveBoneFrames(DffClump clump, DffSkin skin, Matrix[] skeleton,
+            IPedBoneTable bones)
+        {
+            if (clump == null)
+                throw new ArgumentNullException("clump");
+            if (skin == null)
+                throw new ArgumentNullException("skin");
+            if (skeleton == null)
+                throw new ArgumentNullException("skeleton");
+            if (bones == null)
+                return MatchBoneFrames(skin, skeleton);
+            if (skin.InverseMatrices == null || skin.InverseMatrices.Length < skin.NumBones * 16)
+                throw new AssetFormatException("DFF skin inverse matrices are truncated.");
+
+            int hierarchyParent = FindHierarchyParent(clump, skin);
+            DffFrame parentFrame = clump.Frames[hierarchyParent];
+            DffHAnimNode[] nodes = parentFrame.HAnim == null ? null : parentFrame.HAnim.Nodes;
+            if (nodes == null)
+                throw new AssetFormatException("Skinned DFF has no HAnim node list to name its bones.");
+            if (nodes.Length < skin.NumBones)
+            {
+                throw new AssetFormatException("DFF HAnim node list has " + nodes.Length +
+                    " nodes for " + skin.NumBones + " skin bones.");
+            }
+
+            int[] frames = new int[skin.NumBones];
+            for (int bone = 0; bone < frames.Length; bone++)
+            {
+                int nodeId = nodes[bone] == null ? -1 : nodes[bone].Id;
+                int frame = ClosestFrameWithNodeId(clump, skin, skeleton, bone, nodeId);
+                if (frame < 0)
+                    frame = ClosestFrameWithName(clump, skin, skeleton, bones, bone, nodeId);
+                if (frame < 0)
+                {
+                    string name = PedBoneTables.NameOf(bones, nodeId);
+                    throw new AssetFormatException("Skin bone " + bone.ToString(
+                        System.Globalization.CultureInfo.InvariantCulture) + " (node id " +
+                        nodeId.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                        (name == null ? "" : ", bone name " + name) +
+                        ") has no matching DFF frame.");
+                }
+                frames[bone] = frame;
+            }
+            return frames;
+        }
+
+        /// <summary>
+        /// The frame reporting that HAnim node id, or -1. A file may repeat an id (the VC cutscene
+        /// camera model does), so the closest bind matrix wins and the lower frame index breaks ties.
+        /// </summary>
+        private static int ClosestFrameWithNodeId(DffClump clump, DffSkin skin, Matrix[] skeleton,
+            int bone, int nodeId)
+        {
+            if (nodeId < 0)
+                return -1;
+            Matrix bind = BindMatrix(skin, bone);
+            int best = -1;
+            float bestDifference = float.MaxValue;
+            for (int frame = 0; frame < clump.Frames.Length; frame++)
+            {
+                if (FrameNodeId(clump.Frames[frame]) != nodeId)
+                    continue;
+                float difference = MatrixDifference(bind, skeleton[frame]);
+                if (difference >= bestDifference)
+                    continue;
+                bestDifference = difference;
+                best = frame;
+            }
+            return best;
+        }
+
+        /// <summary>Frame whose name (or whose bone-table name) matches, or -1.</summary>
+        private static int ClosestFrameWithName(DffClump clump, DffSkin skin, Matrix[] skeleton,
+            IPedBoneTable bones, int bone, int nodeId)
+        {
+            string name = PedBoneTables.NameOf(bones, nodeId);
+            if (name == null)
+                return -1;
+            Matrix bind = BindMatrix(skin, bone);
+            int best = -1;
+            float bestDifference = float.MaxValue;
+            for (int frame = 0; frame < clump.Frames.Length; frame++)
+            {
+                DffFrame candidate = clump.Frames[frame];
+                bool matches = string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase);
+                if (!matches)
+                {
+                    int aliasId = FrameNodeId(candidate);
+                    string alias = aliasId < 0 ? null : PedBoneTables.NameOf(bones, aliasId);
+                    matches = alias != null && string.Equals(alias, name, StringComparison.OrdinalIgnoreCase);
+                }
+                if (!matches)
+                    continue;
+                float difference = MatrixDifference(bind, skeleton[frame]);
+                if (difference >= bestDifference)
+                    continue;
+                bestDifference = difference;
+                best = frame;
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// The HAnim node id a frame reports, or -1. Every frame of a skinned hierarchy carries the
+        /// id of its own node in the `id` field of its HAnim plugin - including the frame that holds
+        /// the node list, whose id is node 0's. The node list's `id` field is the same number, which
+        /// is what makes both keys usable.
+        /// </summary>
+        private static int FrameNodeId(DffFrame frame)
+        {
+            if (frame == null || frame.HAnim == null || frame.HAnim.Id < 0)
+                return -1;
+            return frame.HAnim.Id;
+        }
+
+        /// <summary>
+        /// Resolves which frame each skin bone drives by matching bind matrices alone. Skin bone `i`
+        /// is hierarchy node `i`, and although the frame that holds the HAnim plugin reports the
+        /// node ids, the frames themselves are what a clump without a bone table can be matched
+        /// against: `inverse(inverseMatrix[b])` is bone b's bind transform, so bone b is the unused
+        /// frame whose bind transform equals it. Anything ambiguous or unmatched throws instead of
+        /// guessing, and the headless `bindDelta` check re-verifies the result by skinning the rest
+        /// pose back onto the stored vertices.
+        /// </summary>
         public static int[] MatchBoneFrames(DffSkin skin, Matrix[] skeleton)
         {
             if (skin == null)
@@ -178,10 +342,11 @@ namespace SharpGTA.Rendering
             if (skin.InverseMatrices == null || skin.InverseMatrices.Length < skin.NumBones * 16)
                 throw new AssetFormatException("DFF skin inverse matrices are truncated.");
 
-            // Old-format VC skins keep slightly different bone offsets in the frames than in the bind
-            // matrices (about 2 cm on a 1.8 m ped), so the match allows that much; a wrong bone would
-            // be an order of magnitude further away. `bindDelta` in the headless report states the
-            // residual instead of hiding it.
+            // Both skin layouts store the bind matrices in the space of the atomic frame, and a
+            // correct read reproduces the rest frames exactly, so the match is tight; the small
+            // tolerance only absorbs single-precision noise. A wrong bone is an order of magnitude
+            // further away. `bindDelta` in the headless report states the residual instead of
+            // hiding it.
             const float tolerance = 0.05f;
             int[] frames = new int[skin.NumBones];
             for (int bone = 0; bone < frames.Length; bone++)
@@ -246,7 +411,30 @@ namespace SharpGTA.Rendering
             return fallback > 0 ? fallback : 0;
         }
 
-        private static float MatrixDifference(Matrix left, Matrix right)
+        /// <summary>
+        /// The frame of the atomic this skin belongs to, i.e. the space the bind matrices are
+        /// written in; -1 when no atomic claims the skin. Skinning in librw multiplies the bone
+        /// matrices by `inverse(atomic frame LTM)`, so the same frame has to be divided out here.
+        /// </summary>
+        internal static int FindSkinFrame(DffClump clump, DffSkin skin)
+        {
+            if (clump.Atomics == null)
+                return -1;
+            for (int i = 0; i < clump.Atomics.Length; i++)
+            {
+                DffAtomic atomic = clump.Atomics[i];
+                if (atomic == null || atomic.Geometry == null)
+                    continue;
+                if (atomic.Geometry.Skin != skin && atomic.LegacySkin != skin)
+                    continue;
+                if (atomic.FrameIndex < 0 || atomic.FrameIndex >= clump.Frames.Length)
+                    return -1;
+                return atomic.FrameIndex;
+            }
+            return -1;
+        }
+
+        internal static float MatrixDifference(Matrix left, Matrix right)
         {
             return Math.Abs(left.Right.X - right.Right.X) + Math.Abs(left.Right.Y - right.Right.Y) +
                 Math.Abs(left.Right.Z - right.Right.Z) + Math.Abs(left.Forward.X - right.Forward.X) +
@@ -259,9 +447,9 @@ namespace SharpGTA.Rendering
         }
 
         /// <summary>
-        /// The bind matrices live in skeleton space, i.e. relative to the hierarchy parent frame,
-        /// while the clump also carries that frame. Dividing it out makes the rest skeleton
-        /// reproduce the stored vertices exactly — the headless `bindDelta` diagnostic guards this.
+        /// Expresses world transforms in the space of `referenceFrame`, which for a skin is the
+        /// frame of its atomic. Dividing it out makes the rest skeleton reproduce the stored
+        /// vertices exactly — the headless `bindDelta` diagnostic guards this.
         /// </summary>
         internal static Matrix[] RelativeTo(Matrix[] frameWorld, int referenceFrame)
         {

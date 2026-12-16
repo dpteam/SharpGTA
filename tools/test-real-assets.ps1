@@ -294,11 +294,12 @@ try {
             if ($ifpSkin -notmatch "IFP-Skin: model=IMG:FIREMAN\.DFF animation=WALK_civi t=0\.4 clumps=1 skinned=1 rigid=0 unsupported=0 bones=24 vertices=855 moved=855 maxDelta=1\.0[0-9]* bindDelta=0") {
                 throw "VC split-skin deformation is missing or the bind pose does not round-trip."
             }
-            # Old-format skins are reported instead of being skinned with a guessed mapping.
+            # Old-format skins now deform too: their bind matrices are inverses of the atomic-frame
+            # rest pose, so the bones resolve through the HAnim node ids and the bind pose round
+            # trips exactly instead of being reported as unsupported.
             $legacySkin = Invoke-Case "VC IFP skin on old-format skin" $net40 ($common + @("--img", "MODELS/GTA3.IMG", "--ifp", "ANIM/ped.ifp", "--ifp-model", "IMG:male01.DFF", "--ifp-animation", "WALK_civi", "--ifp-time", "0.4", "--skin", "--ticks", "0")) $false
-            if ($legacySkin -notmatch "IFP-Skin-Unsupported: atomic=0 old=yes split=no" -or
-                $legacySkin -notmatch "IFP-Skin: model=IMG:male01\.DFF .*skinned=0 rigid=0 unsupported=1") {
-                throw "VC old-format skin must be reported as unsupported."
+            if ($legacySkin -notmatch "IFP-Skin: model=IMG:male01\.DFF animation=WALK_civi t=0\.4 clumps=1 skinned=1 rigid=0 unsupported=0 bones=24 vertices=941 moved=941 maxDelta=1\.0[0-9]* bindDelta=0") {
+                throw "VC old-format skin did not deform or its bind pose does not round-trip."
             }
             # WALK_civi is authored to loop seamlessly, so its gap must be zero.
             $ifpPlay = Invoke-Case "VC IFP playback clock" $net40 ($common + @("--img", "MODELS/GTA3.IMG", "--ifp", "ANIM/ped.ifp", "--ifp-model", "IMG:FIREMAN.DFF", "--ifp-animation", "WALK_civi", "--ifp-play", "3", "--ticks", "0")) $false
