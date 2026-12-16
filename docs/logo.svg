@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 80" width="300" height="80" role="img" aria-label="SharpGTA">
+  <title>SharpGTA</title>
+  <desc>Логотип SharpGTA: острый шеврон и словесный знак.</desc>
+  <g fill="none" stroke-width="0">
+    <!-- Острый шеврон: направление вверх, срез справа даёт «острый» силуэт. -->
+    <path fill="#E4572E" d="M10 64 L42 6 L74 64 L58 64 L42 32 L26 64 Z"/>
+    <!-- Второй уровень: короткая перекладина как «вторая полоса» и знак GTA. -->
+    <rect fill="#1F6FD0" x="24" y="69" width="36" height="5"/>
+  </g>
+  <text x="86" y="56" font-family="Segoe UI, Arial, sans-serif" font-size="42" font-weight="700" letter-spacing="-0.5" fill="#5B6470">Sharp<tspan fill="#E4572E">GTA</tspan></text>
+</svg>
