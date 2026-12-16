@@ -1208,6 +1208,55 @@ namespace SharpGTA.Headless
             if (options.HasIfpPlay)
                 WriteIfpPlay(model, modelSource, animation, options.IfpPlay,
                     loader.Definition.PedBones, output);
+            if (options.IfpBlend != null)
+                WriteIfpBlend(model, modelSource, animation, options.IfpBlend, options.IfpBlendWeight,
+                    options.IfpTime, documents, loader.Definition.PedBones, output);
+        }
+
+        /// <summary>
+        /// Blends a second clip into the `--ifp-animation` clip on the same skeleton and reports how
+        /// far the blend moved the bones away from clip A. At weight 0 the shift must vanish, at
+        /// weight 1 the pose must be clip B's: that is the crossfade check on real data.
+        /// </summary>
+        private static void WriteIfpBlend(DffDocument model, string source, IfpAnimation first,
+            string secondName, float weight, float time, IfpDocument[] documents,
+            IPedBoneTable pedBones, TextWriter output)
+        {
+            IfpAnimation second = FindAnimation(documents, secondName);
+            if (second == null)
+            {
+                output.WriteLine("IFP-Blend: animation=" + secondName + " found=false");
+                return;
+            }
+
+            DffClump clump = model.Clumps[0];
+            AnimationBlend blend = AnimationBlend.Create(clump, pedBones, first, second);
+            blend.SetWeight(0, 1.0f - weight);
+            blend.SetWeight(1, weight);
+            blend.Seek(time);
+
+            AnimationPlayer solo = AnimationPlayer.Create(clump, first, pedBones);
+            solo.Seek(time);
+
+            Matrix[] blended = blend.ResolveWorld();
+            Matrix[] alone = solo.ResolveWorld();
+            float maxShift = 0.0f;
+            for (int i = 0; i < blended.Length && i < alone.Length; i++)
+            {
+                float dx = blended[i].Position.X - alone[i].Position.X;
+                float dy = blended[i].Position.Y - alone[i].Position.Y;
+                float dz = blended[i].Position.Z - alone[i].Position.Z;
+                float shift = (float)Math.Sqrt(dx * dx + dy * dy + dz * dz);
+                if (shift > maxShift)
+                    maxShift = shift;
+            }
+
+            output.WriteLine("IFP-Blend: model=" + source + " a=" + first.Name + " b=" + second.Name +
+                " weight=" + weight.ToString("0.###", CultureInfo.InvariantCulture) +
+                " frames=" + clump.Frames.Length.ToString(CultureInfo.InvariantCulture) +
+                " bound=" + blend.Binding.BoundCount.ToString(CultureInfo.InvariantCulture) +
+                " maxShift=" + maxShift.ToString("0.####", CultureInfo.InvariantCulture) +
+                " hash=" + blend.PoseDigest());
         }
 
         /// <summary>
@@ -1575,6 +1624,8 @@ namespace SharpGTA.Headless
             output.WriteLine("  --ifp-time SECONDS       Pose time for --ifp-model (default 0).");
             output.WriteLine("  --skin                   Deform skinned geometries with the sampled pose and print IFP-Skin.");
             output.WriteLine("  --ifp-play SECONDS       Run the clip on a 30 Hz clock and print IFP-Play.");
+            output.WriteLine("  --ifp-blend NAME         Blend a second clip with --ifp-animation and print IFP-Blend.");
+            output.WriteLine("  --ifp-blend-weight W     Weight of the second clip, 0..1 (default 0.5).");
             output.WriteLine("  --txd PATH                Read D3D8 TXD and decode all its mip levels; repeatable.");
             output.WriteLine("  --txd-entry NAME          Read a named D3D8 TXD entry from loaded IMG files.");
             output.WriteLine("  --txd-scan                Decode every D3D8 TXD texture and mip level in IMG.");
