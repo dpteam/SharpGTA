@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using SharpGTA.Assets;
 using SharpGTA.Data;
 using SharpGTA.Games;
@@ -67,6 +68,39 @@ namespace SharpGTA.Tests
             replay.AddModule(second);
             replay.RunTicks(10);
             Assert.Equal(afterTen, second.PoseDigest());
+        }
+
+        [Test]
+        public void SyncAdoptsNewPedsAndReleasesRetiredOnes()
+        {
+            ActorAnimationModule module = new ActorAnimationModule();
+            module.TemplateClump = Clump();
+            module.TemplateClip = MovingClip(1.0f, 2.0f);
+            module.TemplateSpeed = 2.0f;
+
+            DynamicEntity first = SpawnPed();
+            List<WorldEntity> world = new List<WorldEntity>();
+            world.Add(first);
+            module.Sync(world);
+            Assert.Equal(1, module.Count);
+            Assert.Equal(1, module.AdoptedCount);
+            Assert.True(module.Contains(first));
+
+            // The same ped must not be attached twice on the next tick.
+            module.Sync(world);
+            Assert.Equal(1, module.Count);
+            Assert.Equal(1, module.AdoptedCount);
+            Assert.Equal(0, module.ReleasedCount);
+
+            // Recycling replaces the actor object; the clip follows the new one.
+            DynamicEntity second = SpawnPed();
+            List<WorldEntity> replacement = new List<WorldEntity>();
+            replacement.Add(second);
+            module.Sync(replacement);
+            Assert.Equal(1, module.Count);
+            Assert.Equal(1, module.ReleasedCount);
+            Assert.True(module.Contains(second));
+            Assert.False(module.Contains(first));
         }
 
         [Test]

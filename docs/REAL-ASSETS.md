@@ -100,6 +100,7 @@
 | IFP play 30 Hz `wraps` / `maxStep` / `loopGap` | 2 / 1.549 / 1.567 | 2 / 0.112 / 0 |
 | IFP mover `speed` (walk / run) | 1.306 / 5.86 u/s | 0 (in-place) / — |
 | Animated peds `travelled` (4 peds, 120 ticks) | 20.89 (clip) vs 160 (constant 10) | keeps configured speed |
+| Animated recycling (3 peds, 1200 ticks) | 1 recycled, adopted=1 released=1 | — |
 
 `LoadStandard()` завершается успешно на обеих играх и на обоих runtimes. Отсутствующих моделей для прочитанных IPL нет. Полные `--dff-scan` и `--txd-scan` проходят на всех nonempty DFF/TXD. Проверены отдельно III `loplyguy.dff` (legacy `0x30200`), `peds.dff` (22 clumps) и VC `wheels.DFF` (20 geometries), VC `FIREMAN.DFF` (split Skin + HAnim), loose `particle.txd` обеих игр, III `PLAYER.TXD`, VC DXT1 `WMYBE.TXD` (9 levels), DXT3 `AIRPLAN.TXD` и uncompressed `DOCENTRANCE.TXD`. VC дополнительно читает 30 COLL-ресурсов из IMG до первого IPL. Реальные ground queries прошли:
 
@@ -114,7 +115,7 @@ Playback-часы проверены на реальных клипах: III `PL
 
 Скорость тоже берётся из клипа, а не из константы: III `walk_civi` даёт `mover=(0.007,1.567,0) speed=1.306` u/s (≈4.7 км/ч), III `run_civi` — `mover=(0.001,3.907,0.003) speed=5.86` u/s (≈21 км/ч), VC `WALK_civi` — `mover=(0,0,0) speed=0`, то есть клип in-place и скорость должен задавать вызов. Порядок величин совпадает с тем, как педы ходят и бегают в игре — это и есть проверка, что mover читается правильно, а не подогнан.
 
-Актёры эту скорость уже используют: `--animate-actors` с III `walk_civi` за 120 тиков даёт `Path-Animation: actors=4 clip=walk_civi clipSpeed=1.306` и `travelled=20.89` (4 педа × 1.306 u/s × 4 s), тогда как та же четвёрка без анимации на `--spawn-ped-speed 10` проходит `travelled=160`. Поза при этом реально крутится: `posedigest` различается на 30/60/120 тиках и совпадает при повторе (`8d881a077458f679`). VC `WALK_civi` in-place, поэтому там `clipSpeed=0` и сохраняется заданная скорость — это тоже проверено.
+Актёры эту скорость уже используют: `--animate-actors` с III `walk_civi` за 120 тиков даёт `Path-Animation: actors=4 clip=walk_civi clipSpeed=1.306` и `travelled=20.89` (4 педа × 1.306 u/s × 4 s), тогда как та же четвёрка без анимации на `--spawn-ped-speed 10` проходит `travelled=160`. С `--recycle` клип переносится на замену: III `--spawn-peds 3 --recycle` за 1200 тиков даёт `Path-Traffic: peds=3/3 … recycled=1` и `Path-Animation: actors=3 … adopted=1 released=1`, то есть модуль подхватывает нового актёра и отпускает ушедшего, а не держит позу призрака. Поза при этом реально крутится: `posedigest` различается на 30/60/120 тиках и совпадает при повторе (`8d881a077458f679`). VC `WALK_civi` in-place, поэтому там `clipSpeed=0` и сохраняется заданная скорость — это тоже проверено.
 
 Полученные warnings относятся только к явно не реализованным directives:
 

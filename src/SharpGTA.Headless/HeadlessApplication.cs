@@ -143,6 +143,7 @@ namespace SharpGTA.Headless
                         ModelDefinition pedModel = null;
                         IfpAnimation pedClip = null;
                         float clipSpeed = 0.0f;
+                        float pedSpeed = options.SpawnPedSpeed;
                         List<DynamicEntity> spawnedPeds = options.AnimateActors
                             ? new List<DynamicEntity>()
                             : null;
@@ -160,7 +161,7 @@ namespace SharpGTA.Headless
                             pedModelName = pedModel.Name;
                             // An animated actor walks as fast as its clip says it does, so the clip
                             // speed replaces the hand-picked constant when it carries a mover.
-                            float pedSpeed = options.SpawnPedSpeed;
+                            pedSpeed = options.SpawnPedSpeed;
                             if (options.AnimateActors)
                             {
                                 pedClip = ResolveActorClip(loader, options);
@@ -186,7 +187,7 @@ namespace SharpGTA.Headless
                             if (pedsSpawned > 0)
                             {
                                 population.AddCohort(PathKind.Ped, WorldEntityKind.Ped,
-                                    pedModel, options.SpawnPedSpeed, pedsSpawned);
+                                    pedModel, pedSpeed, pedsSpawned);
                             }
                         }
                         // Registered last so path positions win over plain integration.
@@ -197,6 +198,12 @@ namespace SharpGTA.Headless
                         {
                             actorAnimations = AttachActorClips(loader, pedModel, pedClip, spawnedPeds,
                                 clipSpeed, options.SpawnPedSpeed);
+                            // Recycling replaces actors, so the module adopts peds that appear later
+                            // and drops the ones the population retired.
+                            actorAnimations.ActorsSource = delegate
+                            {
+                                return loader.World.DynamicEntities;
+                            };
                             runtime.AddModule(actorAnimations);
                         }
                         if (population != null)
@@ -876,6 +883,10 @@ namespace SharpGTA.Headless
 
             ActorAnimationModule module = new ActorAnimationModule();
             float speed = clipSpeed > 0.0f ? clipSpeed : configuredSpeed;
+            module.TemplateClump = clump;
+            module.TemplateClip = clip;
+            module.TemplateSpeed = speed;
+            module.TemplateBones = loader.Definition.PedBones;
             for (int i = 0; i < peds.Count; i++)
                 module.Attach(peds[i], clump, clip, speed, loader.Definition.PedBones);
             return module;
@@ -886,6 +897,8 @@ namespace SharpGTA.Headless
             output.WriteLine("Path-Animation: actors=" + animations.Count.ToString(CultureInfo.InvariantCulture) +
                 " clip=" + animations.ClipName +
                 " clipSpeed=" + animations.ClipSpeed.ToString("0.###", CultureInfo.InvariantCulture) +
+                " adopted=" + animations.AdoptedCount.ToString(CultureInfo.InvariantCulture) +
+                " released=" + animations.ReleasedCount.ToString(CultureInfo.InvariantCulture) +
                 " posedigest=" + animations.PoseDigest().ToString("x16", CultureInfo.InvariantCulture));
         }
 

@@ -273,6 +273,12 @@ try {
                 $ifpPlay -notmatch "mover=\(0[^)]*,1\.56[0-9]*,0\) speed=1\.30[0-9]*") {
                 throw "III walk_civi playback did not advance, wrap and report its root mover speed."
             }
+            # Recycling replaces actors; the clip must follow them instead of freezing on a ghost.
+            $recycledAnim = Invoke-Case "III animated recycling" $net40 ($common + @("--standard", "--img", "MODELS/GTA3.IMG", "--ifp", "ANIM/ped.ifp", "--ifp-animation", "walk_civi", "--animate-actors", "--spawn-peds", "3", "--recycle", "--spawn-ped-speed", "40", "--ticks", "1200")) $false
+            if ($recycledAnim -notmatch "Path-Animation: actors=3 clip=walk_civi clipSpeed=1\.306 adopted=[1-9][0-9]* released=[1-9][0-9]*" -or
+                $recycledAnim -notmatch "Path-Traffic: peds=3/3 .*recycled=[1-9]") {
+                throw "III animated peds did not adopt and release actors across recycling."
+            }
             # run_civi must extract a faster mover than walk_civi from the same skeleton.
             $ifpRun = Invoke-Case "III IFP run mover" $net40 ($common + @("--img", "MODELS/GTA3.IMG", "--ifp", "ANIM/ped.ifp", "--ifp-model", "IMG:PLAYER.DFF", "--ifp-animation", "run_civi", "--ifp-play", "2", "--ticks", "0")) $false
             if ($ifpRun -notmatch "IFP-Play: model=IMG:PLAYER\.DFF animation=run_civi .*mover=\(0[^)]*,3\.90[0-9]*,[^)]*\) speed=5\.8[0-9]*") {

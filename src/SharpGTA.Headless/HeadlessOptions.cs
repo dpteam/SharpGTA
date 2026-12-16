@@ -405,10 +405,10 @@ namespace SharpGTA.Headless
                         throw new CommandLineException("--animate-actors requires --spawn-peds or --spawn-cars.");
                     if (options.IfpPaths.Count == 0 || options.IfpAnimation == null)
                         throw new CommandLineException("--animate-actors requires --ifp and --ifp-animation.");
-                    if (options.Recycle)
+                    if (options.HasSpawnCars && options.SpawnPedCount == 0)
                     {
                         throw new CommandLineException(
-                            "--animate-actors cannot be combined with --recycle yet: replaced actors would lose their clip.");
+                            "--animate-actors needs peds; vehicles have no clip in ped.ifp yet.");
                     }
                 }
                 if (options.RenderPreview && options.DffPaths.Count + options.DffEntries.Count == 0)

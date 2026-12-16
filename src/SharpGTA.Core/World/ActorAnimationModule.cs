@@ -39,6 +39,24 @@ namespace SharpGTA.World
         }
 
         /// <summary>
+        /// Current actors, for recycling: replaced actors must pick up the clip and retired ones must
+        /// drop it, otherwise a recycled ped keeps walking in the pose it had when it finished.
+        /// </summary>
+        public Func<IList<WorldEntity>> ActorsSource { get; set; }
+
+        /// <summary>Clip template used by <see cref="Sync"/> when new actors appear.</summary>
+        public DffClump TemplateClump { get; set; }
+        public IfpAnimation TemplateClip { get; set; }
+        public float TemplateSpeed { get; set; }
+        public IPedBoneTable TemplateBones { get; set; }
+
+        /// <summary>Actors attached by <see cref="Sync"/> rather than explicitly.</summary>
+        public int AdoptedCount { get; private set; }
+
+        /// <summary>Actors that lost their clip because they left the world.</summary>
+        public int ReleasedCount { get; private set; }
+
+        /// <summary>
         /// Ground speed this clip implies. Callers use it instead of a hand-picked constant when it
         /// is positive; an in-place clip keeps whatever speed the caller already has.
         /// </summary>
@@ -132,9 +150,54 @@ namespace SharpGTA.World
         {
             if (context == null)
                 throw new ArgumentNullException("context");
+            if (ActorsSource != null)
+                Sync(ActorsSource());
             float delta = context.Time.DeltaSeconds;
             for (int i = 0; i < entries.Count; i++)
                 entries[i].Player.Advance(delta);
+        }
+
+        /// <summary>
+        /// Matches the attached actors to the current world contents: new peds get the template clip,
+        /// actors that are gone give it back. Comparison is by reference because the entity pool
+        /// recycles handles and a handle-based match would attach a clip to a different ped.
+        /// </summary>
+        public void Sync(IList<WorldEntity> actors)
+        {
+            if (actors == null)
+                throw new ArgumentNullException("actors");
+
+            for (int i = entries.Count - 1; i >= 0; i--)
+            {
+                if (!ContainsReference(actors, entries[i].Entity))
+                {
+                    entries.RemoveAt(i);
+                    ReleasedCount++;
+                }
+            }
+
+            if (TemplateClump == null || TemplateClip == null)
+                return;
+            for (int i = 0; i < actors.Count; i++)
+            {
+                DynamicEntity ped = actors[i] as DynamicEntity;
+                if (ped == null || ped.Kind != WorldEntityKind.Ped)
+                    continue;
+                if (Find(ped) >= 0)
+                    continue;
+                Attach(ped, TemplateClump, TemplateClip, TemplateSpeed, TemplateBones);
+                AdoptedCount++;
+            }
+        }
+
+        private static bool ContainsReference(IList<WorldEntity> actors, WorldEntity entity)
+        {
+            for (int i = 0; i < actors.Count; i++)
+            {
+                if (ReferenceEquals(actors[i], entity))
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>Order-sensitive digest of every actor pose, so a run is reproducible.</summary>
@@ -173,6 +236,8 @@ namespace SharpGTA.World
                 writer.WriteSingle(entry.Player.Time);
                 writer.WriteSingle(entry.Player.Speed);
             }
+            writer.WriteInt32(AdoptedCount);
+            writer.WriteInt32(ReleasedCount);
         }
 
         private int Find(DynamicEntity entity)
