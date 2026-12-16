@@ -877,7 +877,7 @@ namespace SharpGTA.Headless
             ActorAnimationModule module = new ActorAnimationModule();
             float speed = clipSpeed > 0.0f ? clipSpeed : configuredSpeed;
             for (int i = 0; i < peds.Count; i++)
-                module.Attach(peds[i], clump, clip, speed);
+                module.Attach(peds[i], clump, clip, speed, loader.Definition.PedBones);
             return module;
         }
 
@@ -1089,7 +1089,8 @@ namespace SharpGTA.Headless
             }
 
             DffClump clump = model.Clumps[0];
-            AnimationBinding binding = AnimationBinding.Bind(clump, animation);
+            AnimationBinding binding = AnimationBinding.Bind(clump, animation,
+                loader.Definition.PedBones);
             AnimationPose pose = AnimationSampler.SampleLooping(animation, options.IfpTime);
             Matrix[] rest = binding.RestWorld();
             Matrix[] world = binding.ResolveWorld(pose);
@@ -1140,9 +1141,11 @@ namespace SharpGTA.Headless
             }
 
             if (options.Skin)
-                WriteIfpSkin(model, modelSource, animation, options.IfpTime, output);
+                WriteIfpSkin(model, modelSource, animation, options.IfpTime,
+                    loader.Definition.PedBones, output);
             if (options.HasIfpPlay)
-                WriteIfpPlay(model, modelSource, animation, options.IfpPlay, output);
+                WriteIfpPlay(model, modelSource, animation, options.IfpPlay,
+                    loader.Definition.PedBones, output);
         }
 
         /// <summary>
@@ -1151,11 +1154,11 @@ namespace SharpGTA.Headless
         /// wrap once per clip length and never jump.
         /// </summary>
         private static void WriteIfpPlay(DffDocument model, string source, IfpAnimation animation,
-            float seconds, TextWriter output)
+            float seconds, IPedBoneTable pedBones, TextWriter output)
         {
             const float Step = 1.0f / 30.0f;
             DffClump clump = model.Clumps[0];
-            AnimationPlayer player = AnimationPlayer.Create(clump, animation);
+            AnimationPlayer player = AnimationPlayer.Create(clump, animation, pedBones);
             Matrix[] previous = player.ResolveWorld();
             int ticks = (int)Math.Round(seconds * 30.0);
             int wraps = 0;
@@ -1220,7 +1223,8 @@ namespace SharpGTA.Headless
         private static Matrix[] AnimationSampler_SampleWorld(IfpAnimation animation,
             AnimationPlayer player, float seconds)
         {
-            AnimationPlayer probe = AnimationPlayer.Create(player.Binding.Clump, animation);
+            AnimationPlayer probe = AnimationPlayer.Create(player.Binding.Clump, animation,
+                player.Binding.Bones);
             probe.Looping = false;
             probe.Seek(seconds);
             return probe.ResolveWorld();
@@ -1232,7 +1236,7 @@ namespace SharpGTA.Headless
         /// their frame matrix, not by weights, and this diagnostic does not claim otherwise.
         /// </summary>
         private static void WriteIfpSkin(DffDocument model, string source, IfpAnimation animation,
-            float time, TextWriter output)
+            float time, IPedBoneTable pedBones, TextWriter output)
         {
             AnimationPose pose = AnimationSampler.SampleLooping(animation, time);
             int skinnedGeometries = 0;
@@ -1249,7 +1253,7 @@ namespace SharpGTA.Headless
             for (int c = 0; c < model.Clumps.Length; c++)
             {
                 DffClump clump = model.Clumps[c];
-                AnimationBinding binding = AnimationBinding.Bind(clump, animation);
+                AnimationBinding binding = AnimationBinding.Bind(clump, animation, pedBones);
                 Matrix[] frameWorld = binding.ResolveWorld(pose);
                 Matrix[] restWorld = binding.RestWorld();
                 DffAtomic[] atomics = clump.Atomics ?? new DffAtomic[0];

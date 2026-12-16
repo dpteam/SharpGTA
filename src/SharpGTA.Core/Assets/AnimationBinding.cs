@@ -10,19 +10,16 @@ namespace SharpGTA.Assets
     /// by node name — `RpAnimBlendClumpFindFrame` compares the frame name for non-skinned clumps
     /// and the ped bone name of the hierarchy node id for skinned ones — so this does the same:
     /// names are ASCII case-insensitive and unmatched sequences are reported instead of guessed.
+    /// The bone tag table is game-specific and therefore supplied by the caller (usually
+    /// `GameDefinition.PedBones`); Core owns no `ConvertBoneTag2BoneName` numbers.
     /// </summary>
     public sealed class AnimationBinding
     {
-        /// <summary>`ConvertBoneTag2BoneName` from re3; anim names of skinned peds use these.</summary>
-        private static readonly string[] BoneNames =
-        {
-            "Swaist", "Supperlegr", "Slowerlegr", "Sfootr", "Supperlegl", "Slowerlegl", "Sfootl",
-            "Smid", "Storso", "Shead", "Supperarmr", "Slowerarmr", "SRhand", "Supperarml",
-            "Slowerarml", "SLhand"
-        };
-
         public IfpAnimation Animation { get; internal set; }
         public DffClump Clump { get; internal set; }
+
+        /// <summary>Bone tag table this binding resolved skinned node ids with; null when name-only.</summary>
+        public IPedBoneTable Bones { get; internal set; }
 
         /// <summary>Frame index per animation sequence, -1 when the clump has no such node.</summary>
         public int[] SequenceFrames { get; internal set; }
@@ -46,15 +43,22 @@ namespace SharpGTA.Assets
             }
         }
 
-        /// <summary>`ConvertBoneTag2BoneName`; null for tags outside the ped bone table.</summary>
-        public static string PedBoneName(int boneTag)
+        /// <summary>
+        /// Binds without a bone tag table: only frame names match. This is the honest result for a
+        /// clump whose game is unknown, because III and VC do not share bone ids; skinned callers
+        /// should pass <see cref="IPedBoneTable"/> and get the `ConvertBoneTag2BoneName` alias.
+        /// </summary>
+        public static AnimationBinding Bind(DffClump clump, IfpAnimation animation)
         {
-            if (boneTag < 0 || boneTag >= BoneNames.Length)
-                return null;
-            return BoneNames[boneTag];
+            return Bind(clump, animation, null);
         }
 
-        public static AnimationBinding Bind(DffClump clump, IfpAnimation animation)
+        /// <summary>
+        /// Binds sequences to frames; skinned clumps also register the ped bone name of every
+        /// HAnim node id, so `Shead` (III) or `Head` (VC) reaches the same frame as its own name.
+        /// </summary>
+        public static AnimationBinding Bind(DffClump clump, IfpAnimation animation,
+            IPedBoneTable bones)
         {
             if (clump == null)
                 throw new ArgumentNullException("clump");
@@ -68,6 +72,7 @@ namespace SharpGTA.Assets
             AnimationBinding binding = new AnimationBinding();
             binding.Clump = clump;
             binding.Animation = animation;
+            binding.Bones = bones;
             binding.IsSkinned = DetectSkinned(clump);
 
             // A frame can be reachable by both its own name and its ped bone name, so keep the
@@ -80,7 +85,7 @@ namespace SharpGTA.Assets
                     throw new AssetFormatException("DFF frame is null.");
                 AddName(frames, frame.Name, i);
                 if (binding.IsSkinned)
-                    AddName(frames, FrameBoneName(frame), i);
+                    AddName(frames, FrameBoneName(frame, bones), i);
             }
 
             int[] sequenceFrames = new int[animation.Sequences.Length];
@@ -218,14 +223,16 @@ namespace SharpGTA.Assets
             return false;
         }
 
-        private static string FrameBoneName(DffFrame frame)
+        private static string FrameBoneName(DffFrame frame, IPedBoneTable bones)
         {
+            if (bones == null)
+                return null;
             if (frame.HAnim == null || frame.HAnim.Nodes == null || frame.HAnim.Nodes.Length == 0)
                 return null;
             DffHAnimNode node = frame.HAnim.Nodes[0];
             if (node == null)
                 return null;
-            return PedBoneName(node.Id);
+            return PedBoneTables.NameOf(bones, node.Id);
         }
 
         private static void AddName(Dictionary<string, int> frames, string name, int index)

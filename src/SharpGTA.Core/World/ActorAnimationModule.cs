@@ -51,6 +51,16 @@ namespace SharpGTA.World
 
         public bool Attach(DynamicEntity entity, DffClump clump, IfpAnimation clip, float actorSpeed)
         {
+            return Attach(entity, clump, clip, actorSpeed, null);
+        }
+
+        /// <summary>
+        /// Attaches a clip; `bones` is the game's ped bone table, so a skinned skeleton binds
+        /// sequences by bone tag the way `RpAnimBlendClumpFindFrame` does.
+        /// </summary>
+        public bool Attach(DynamicEntity entity, DffClump clump, IfpAnimation clip,
+            float actorSpeed, IPedBoneTable bones)
+        {
             if (entity == null)
                 throw new ArgumentNullException("entity");
             if (clump == null)
@@ -62,7 +72,7 @@ namespace SharpGTA.World
             if (Find(entity) >= 0)
                 throw new InvalidOperationException("Actor already plays a clip.");
 
-            AnimationPlayer player = AnimationPlayer.Create(clump, clip);
+            AnimationPlayer player = AnimationPlayer.Create(clump, clip, bones);
             Entry entry = new Entry();
             entry.Entity = entity;
             entry.Player = player;
