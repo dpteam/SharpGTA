@@ -375,14 +375,15 @@ namespace SharpGTA.Headless
                 WriteDff(options.DffPaths[i], loader.LoadDff(options.DffPaths[i]), output);
             for (int i = 0; i < options.DffEntries.Count; i++)
                 WriteDff("IMG:" + options.DffEntries[i], loader.LoadDffEntry(options.DffEntries[i]), output);
-            IfpDocument[] ifpDocuments = new IfpDocument[options.IfpPaths.Count];
-            for (int i = 0; i < options.IfpPaths.Count; i++)
-            {
-                ifpDocuments[i] = loader.LoadIfp(options.IfpPaths[i]);
-                WriteIfp(options.IfpPaths[i], ifpDocuments[i], options.IfpAnimation, output);
-            }
+            IfpDocument[] ifpDocuments = LoadIfpDocuments(loader, options, output);
             if (options.IfpModel != null)
                 WriteIfpPose(options, loader, ifpDocuments, output);
+            if (options.IfpScan)
+            {
+                if (loader.Images.Count == 0)
+                    loader.LoadInitialImage();
+                WriteIfpScan(loader.ScanIfp(), output);
+            }
 
             GameDataLoadStats stats = loader.Stats;
             output.WriteLine("Assets: dat=" + stats.DatFileCount.ToString(CultureInfo.InvariantCulture) +
@@ -845,9 +846,7 @@ namespace SharpGTA.Headless
 
         private static IfpAnimation ResolveActorClip(GameDataLoader loader, HeadlessOptions options)
         {
-            IfpDocument[] documents = new IfpDocument[options.IfpPaths.Count];
-            for (int i = 0; i < documents.Length; i++)
-                documents[i] = loader.LoadIfp(options.IfpPaths[i]);
+            IfpDocument[] documents = LoadIfpDocuments(loader, options, null);
             IfpAnimation animation = FindAnimation(documents, options.IfpAnimation);
             if (animation == null)
             {
@@ -993,6 +992,56 @@ namespace SharpGTA.Headless
                 " raw=" + raw.ToString(CultureInfo.InvariantCulture) +
                 " dxt1=" + dxt1.ToString(CultureInfo.InvariantCulture) +
                 " dxt3=" + dxt3.ToString(CultureInfo.InvariantCulture));
+        }
+
+        /// <summary>
+        /// Reads every requested IFP package, loose first and then IMG entries, so
+        /// `--ifp-animation`/`--ifp-model` see one ordered list. `output` is null when the caller
+        /// only needs the clips (actor animation), which must not print diagnostics.
+        /// </summary>
+        private static IfpDocument[] LoadIfpDocuments(GameDataLoader loader, HeadlessOptions options,
+            TextWriter output)
+        {
+            if (options.IfpEntries.Count != 0 && loader.Images.Count == 0)
+            {
+                throw new CommandLineException(
+                    "--ifp-entry requires --img PATH (or --standard, which loads the initial image).");
+            }
+            List<IfpDocument> documents = new List<IfpDocument>(
+                options.IfpPaths.Count + options.IfpEntries.Count);
+            for (int i = 0; i < options.IfpPaths.Count; i++)
+            {
+                IfpDocument document = loader.LoadIfp(options.IfpPaths[i]);
+                documents.Add(document);
+                if (output != null)
+                    WriteIfp(options.IfpPaths[i], document, options.IfpAnimation, output);
+            }
+            for (int i = 0; i < options.IfpEntries.Count; i++)
+            {
+                IfpDocument document = loader.LoadIfpEntry(options.IfpEntries[i]);
+                documents.Add(document);
+                if (output != null)
+                    WriteIfp("IMG:" + options.IfpEntries[i], document, options.IfpAnimation, output);
+            }
+            return documents.ToArray();
+        }
+
+        /// <summary>
+        /// Prints the aggregate of a whole-image IFP pass. The counts mirror `IFP:` so one
+        /// cutscene pack can be compared with the loose `ANIM/ped.ifp` probe; individual
+        /// malformed files are listed instead of being folded into the total.
+        /// </summary>
+        private static void WriteIfpScan(IfpScanReport scan, TextWriter output)
+        {
+            output.WriteLine("IFP-Scan: files=" + scan.FileCount.ToString(CultureInfo.InvariantCulture) +
+                " failed=" + scan.FailedFileCount.ToString(CultureInfo.InvariantCulture) +
+                " empty=" + scan.EmptyFileCount.ToString(CultureInfo.InvariantCulture) +
+                " animations=" + scan.AnimationCount.ToString(CultureInfo.InvariantCulture) +
+                " sequences=" + scan.SequenceCount.ToString(CultureInfo.InvariantCulture) +
+                " frames=" + scan.FrameCount.ToString(CultureInfo.InvariantCulture) +
+                " longest=" + scan.LongestDuration.ToString("0.###", CultureInfo.InvariantCulture));
+            for (int i = 0; i < scan.Failures.Count; i++)
+                output.WriteLine("IFP-Scan-Error: " + scan.Failures[i].Name + " - " + scan.Failures[i].Message);
         }
 
         private static void WriteIfp(string source, IfpDocument document, string wanted, TextWriter output)
@@ -1519,6 +1568,8 @@ namespace SharpGTA.Headless
             output.WriteLine("  --dff-entry NAME          Decode a named DFF entry from loaded IMG files.");
             output.WriteLine("  --dff-scan                Decode every DFF entry and print aggregate diagnostics.");
             output.WriteLine("  --ifp PATH               Read a loose IFP animation package; repeatable.");
+            output.WriteLine("  --ifp-entry NAME         Read a named IFP entry from loaded IMG files; repeatable.");
+            output.WriteLine("  --ifp-scan               Read every IFP entry in the loaded IMGs and print IFP-Scan.");
             output.WriteLine("  --ifp-animation NAME     Print one animation from the read IFP packages.");
             output.WriteLine("  --ifp-model PATH|IMG:NAME  Bind that animation to a DFF skeleton and print the pose.");
             output.WriteLine("  --ifp-time SECONDS       Pose time for --ifp-model (default 0).");

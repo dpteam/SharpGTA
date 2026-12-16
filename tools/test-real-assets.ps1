@@ -24,7 +24,7 @@ try {
         $code = $LASTEXITCODE
         $text = $output | Out-String
         if ($code -ne 0) { throw "$name failed with exit code ${code}:`n$text" }
-        $summary = $output | Where-Object { "$_" -match "^(Assets:|Entities:|World-Data:|Path-Graph:|Path-Groups:|Path-Lanes:|Path-Lights:|Path-Follow:|Path-Traffic:|GXT:|RW:|DFF:|DFF-Scan:|TXD:|TXD-Scan:|Ground:|Zone:|Path:|Path-Nearest:|Path-Route:|Path-Verify:|Building:|Render-Preview:|Render-Resources:)" }
+        $summary = $output | Where-Object { "$_" -match "^(Assets:|Entities:|World-Data:|Path-Graph:|Path-Groups:|Path-Lanes:|Path-Lights:|Path-Follow:|Path-Traffic:|GXT:|RW:|DFF:|DFF-Scan:|TXD:|TXD-Scan:|IFP:|IFP-Scan:|Ground:|Zone:|Path:|Path-Nearest:|Path-Route:|Path-Verify:|Building:|Render-Preview:|Render-Resources:)" }
         $summary | ForEach-Object { Write-Host "$_" }
         return $text
     }
@@ -254,6 +254,44 @@ try {
         } else {
             if ($walkIfp -notmatch "IFP-Animation: block=ped name=WALK_civi sequences=22 frames=36 duration=1\.167") {
                 throw "VC WALK_civi hierarchy changed or was not decoded."
+            }
+        }
+        $cutsScan = Invoke-Case "$game cutscene IFP pack scan" $net40 ($common + @("--img", "ANIM/cuts.img", "--ifp-scan", "--ticks", "0")) $false
+        $cutsCombined = Invoke-Case "$game cutscene IFP scan next to the model image" $net40 ($common + @("--img", "MODELS/GTA3.IMG", "--img", "ANIM/cuts.img", "--ifp-scan", "--ticks", "0")) $false
+        if ($game -eq "iii") {
+            # cuts.img is the largest III animation corpus: 80 packages, no camera .anm files.
+            $cutsExpected = "IFP-Scan: files=80 failed=0 empty=0 animations=228 sequences=2996 frames=1845331 longest=106.7"
+            if ($cutsScan -notmatch [regex]::Escape($cutsExpected) -or
+                $cutsCombined -notmatch [regex]::Escape($cutsExpected)) {
+                throw "III cuts.img IFP scan changed: expected '$cutsExpected'."
+            }
+            $cutsEntry = Invoke-Case "III cutscene IFP entry" $net40 ($common + @("--img", "ANIM/cuts.img", "--ifp-entry", "BET.ifp", "--ifp-animation", "cs_loot", "--ticks", "0")) $false
+            if ($cutsEntry -notmatch "IFP: source=IMG:BET\.ifp blocks=1 animations=9 sequences=75 frames=66920 translated=10 scaled=0 longest=43\.4" -or
+                $cutsEntry -notmatch "IFP-Animation: block=BET name=cs_loot sequences=1 frames=1249 duration=43\.4 bones=case") {
+                throw "III cutscene IFP entry was not read or its clip was not found."
+            }
+            # A cutscene clip must sample on the real cutscene prop skeleton, not only count chunks.
+            $cutsPose = Invoke-Case "III cutscene IFP pose" $net40 ($common + @("--img", "MODELS/GTA3.IMG", "--img", "ANIM/cuts.img", "--ifp-entry", "BET.ifp", "--ifp-model", "IMG:cs_loot.dff", "--ifp-animation", "cs_loot", "--ifp-time", "1", "--ticks", "0")) $false
+            if ($cutsPose -notmatch "IFP-Pose: model=IMG:cs_loot\.dff animation=cs_loot t=1 looped=no frames=2 skinned=no bound=1 unbound=0 changed=1 maxShift=1\.02") {
+                throw "III cutscene IFP pose was not sampled on cs_loot.dff."
+            }
+        } else {
+            # VC stores 28 more IFPs inside MODELS/GTA3.IMG, so the combined scan is 28 + 76.
+            $cutsExpected = "IFP-Scan: files=76 failed=0 empty=0 animations=371 sequences=10798 frames=5321665 longest=160.1"
+            $combinedExpected = "IFP-Scan: files=104 failed=0 empty=0 animations=547 sequences=14527 frames=5393399 longest=160.1"
+            if ($cutsScan -notmatch [regex]::Escape($cutsExpected) -or
+                $cutsCombined -notmatch [regex]::Escape($combinedExpected)) {
+                throw "VC cuts.img IFP scan changed: expected '$cutsExpected' and '$combinedExpected'."
+            }
+            $cutsEntry = Invoke-Case "VC cutscene IFP entry" $net40 ($common + @("--img", "ANIM/cuts.img", "--ifp-entry", "bank_1.ifp", "--ifp-animation", "CSplay", "--ticks", "0")) $false
+            if ($cutsEntry -notmatch "IFP: source=IMG:bank_1\.ifp blocks=1 animations=4 sequences=105 frames=37987 translated=6 scaled=9 longest=51\.167" -or
+                $cutsEntry -notmatch "IFP-Animation: block=bank_1 name=CSplay sequences=46 frames=1356 duration=49\.633 bones=Root,Pelvis") {
+                throw "VC cutscene IFP entry was not read or CSplay was not found."
+            }
+            # The cutscene skeleton is a 46-sequence hierarchy, so a bad bind would show up here.
+            $cutsPose = Invoke-Case "VC cutscene IFP pose" $net40 ($common + @("--img", "MODELS/GTA3.IMG", "--img", "ANIM/cuts.img", "--ifp-entry", "bank_1.ifp", "--ifp-model", "IMG:CSKen.dff", "--ifp-animation", "CSplay", "--ifp-time", "1", "--ticks", "0")) $false
+            if ($cutsPose -notmatch "IFP-Pose: model=IMG:CSKen\.dff animation=CSplay t=1 looped=no frames=54 skinned=yes bound=46 unbound=0 changed=54 maxShift=19\.59") {
+                throw "VC cutscene IFP pose was not sampled on CSKen.dff."
             }
         }
         if ($game -eq "iii") {

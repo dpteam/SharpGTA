@@ -24,6 +24,7 @@ namespace SharpGTA.Headless
             RenderWareEntries = new List<string>();
             DffPaths = new List<string>();
             IfpPaths = new List<string>();
+            IfpEntries = new List<string>();
             DffEntries = new List<string>();
             TxdPaths = new List<string>();
             TxdEntries = new List<string>();
@@ -55,6 +56,10 @@ namespace SharpGTA.Headless
         public List<string> RenderWareEntries { get; private set; }
         public List<string> DffPaths { get; private set; }
         public List<string> IfpPaths { get; private set; }
+        /// <summary>IFP entries read from the loaded IMG archives, in command-line order.</summary>
+        public List<string> IfpEntries { get; private set; }
+        /// <summary>`--ifp-scan`: read every IFP entry in the loaded images and report aggregates.</summary>
+        public bool IfpScan { get; set; }
         public string IfpAnimation { get; set; }
         public string IfpModel { get; set; }
         public float IfpTime { get; set; }
@@ -183,6 +188,14 @@ namespace SharpGTA.Headless
                         break;
                     case "--ifp":
                         options.IfpPaths.Add(Value(args, ref i, argument));
+                        options.HasExplicitAssetAction = true;
+                        break;
+                    case "--ifp-entry":
+                        options.IfpEntries.Add(Value(args, ref i, argument));
+                        options.HasExplicitAssetAction = true;
+                        break;
+                    case "--ifp-scan":
+                        options.IfpScan = true;
                         options.HasExplicitAssetAction = true;
                         break;
                     case "--ifp-animation":
@@ -381,8 +394,8 @@ namespace SharpGTA.Headless
                 {
                     if (options.IfpAnimation == null)
                         throw new CommandLineException("--ifp-model requires --ifp-animation.");
-                    if (options.IfpPaths.Count == 0)
-                        throw new CommandLineException("--ifp-model requires at least one --ifp.");
+                    if (options.IfpPaths.Count + options.IfpEntries.Count == 0)
+                        throw new CommandLineException("--ifp-model requires at least one --ifp or --ifp-entry.");
                 }
                 else if (options.HasIfpTime)
                 {
@@ -403,8 +416,8 @@ namespace SharpGTA.Headless
                 {
                     if (!options.HasSpawnCars && options.SpawnPedCount == 0)
                         throw new CommandLineException("--animate-actors requires --spawn-peds or --spawn-cars.");
-                    if (options.IfpPaths.Count == 0 || options.IfpAnimation == null)
-                        throw new CommandLineException("--animate-actors requires --ifp and --ifp-animation.");
+                    if (options.IfpPaths.Count + options.IfpEntries.Count == 0 || options.IfpAnimation == null)
+                        throw new CommandLineException("--animate-actors requires --ifp (or --ifp-entry) and --ifp-animation.");
                     if (options.HasSpawnCars && options.SpawnPedCount == 0)
                     {
                         throw new CommandLineException(
@@ -418,7 +431,7 @@ namespace SharpGTA.Headless
                 bool needsRoot = options.Standard || options.DatPaths.Count != 0 || options.ImagePaths.Count != 0 ||
                     options.GxtPath != null || options.RenderWarePaths.Count != 0 || options.RenderWareEntries.Count != 0 ||
                     options.DffPaths.Count != 0 || options.DffEntries.Count != 0 || options.DffScan ||
-                    options.IfpPaths.Count != 0 || options.IfpModel != null ||
+                    options.IfpPaths.Count != 0 || options.IfpEntries.Count != 0 || options.IfpScan || options.IfpModel != null ||
                     options.TxdPaths.Count != 0 || options.TxdEntries.Count != 0 || options.TxdScan ||
                     options.HasGroundQuery || options.HasZoneQuery || options.HasPathQuery ||
                     options.HasBuildingQuery || options.HasSpawnObjects || options.RenderPreview ||

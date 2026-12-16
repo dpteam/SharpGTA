@@ -531,6 +531,78 @@ namespace SharpGTA.Assets
             }
         }
 
+        /// <summary>
+        /// Reads an IFP entry from the loaded images. The directory gives the sector range, so
+        /// the read is bounds-checked by <see cref="ImgArchive"/>; failures name the entry.
+        /// </summary>
+        public IfpDocument LoadIfpEntry(string name)
+        {
+            ThrowIfDisposed();
+            if (name == null)
+                throw new ArgumentNullException("name");
+            ImgEntry entry = Images.Find(name);
+            if (entry == null)
+                throw new AssetFormatException("IMG catalog entry '" + name +
+                    "' was not found in the loaded images; IFP entries need --img PATH.");
+            try
+            {
+                return IfpReader.Read(Images.Read(entry));
+            }
+            catch (AssetFormatException exception)
+            {
+                throw WithPath("IMG:" + name, exception);
+            }
+        }
+
+        /// <summary>
+        /// Reads every IFP entry once and discards the parsed packages. Zero-sized entries are
+        /// counted as empty like the original streaming directory treats them, and one bad
+        /// package never aborts the pass: animation data is independent per file.
+        /// </summary>
+        public IfpScanReport ScanIfp()
+        {
+            ThrowIfDisposed();
+            IfpScanReport report = new IfpScanReport();
+            for (int i = 0; i < Images.Entries.Count; i++)
+            {
+                ImgEntry entry = Images.Entries[i];
+                if (!string.Equals(Path.GetExtension(entry.Name), ".IFP", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                report.FileCount++;
+                if (entry.ByteLength == 0)
+                {
+                    report.EmptyFileCount++;
+                    continue;
+                }
+                try
+                {
+                    IfpDocument document = IfpReader.Read(Images.Read(entry));
+                    report.BlockCount += document.Blocks.Length;
+                    for (int blockIndex = 0; blockIndex < document.Blocks.Length; blockIndex++)
+                    {
+                        IfpBlock block = document.Blocks[blockIndex];
+                        for (int animationIndex = 0; animationIndex < block.Animations.Length; animationIndex++)
+                        {
+                            IfpAnimation animation = block.Animations[animationIndex];
+                            report.AnimationCount++;
+                            if (animation.Duration > report.LongestDuration)
+                                report.LongestDuration = animation.Duration;
+                            for (int sequenceIndex = 0; sequenceIndex < animation.Sequences.Length; sequenceIndex++)
+                            {
+                                report.SequenceCount++;
+                                report.FrameCount += animation.Sequences[sequenceIndex].Frames.Length;
+                            }
+                        }
+                    }
+                }
+                catch (AssetFormatException exception)
+                {
+                    report.AddFailure(entry.Name, exception.Message);
+                }
+            }
+            return report;
+        }
+
         public TxdArchive LoadTxdEntry(string name)
         {
             ThrowIfDisposed();
