@@ -1,5 +1,6 @@
 using System;
 using SharpGTA;
+using SharpGTA.Assets;
 using SharpGTA.Data;
 using SharpGTA.World;
 
@@ -28,6 +29,12 @@ namespace SharpGTA.Games.III
             if (graph == null)
                 throw new ArgumentNullException("graph");
             IIITrafficLightScan.Apply(world, graph);
+        }
+
+        /// <summary>`ConvertBoneTag2BoneName` from re3 `Bones.cpp`; dense 0..15 `S...` names.</summary>
+        public override IPedBoneTable PedBones
+        {
+            get { return IIIPedBoneTable.Instance; }
         }
     }
 }

@@ -1,5 +1,6 @@
 using System;
 using SharpGTA;
+using SharpGTA.Assets;
 using SharpGTA.Data;
 using SharpGTA.World;
 
@@ -28,6 +29,12 @@ namespace SharpGTA.Games.VC
             if (graph == null)
                 throw new ArgumentNullException("graph");
             VCTrafficLightScan.Apply(world, graph);
+        }
+
+        /// <summary>`ConvertBoneTag2BoneName` from reVC `Bones.cpp`; sparse 3ds Max biped tags.</summary>
+        public override IPedBoneTable PedBones
+        {
+            get { return VCPedBoneTable.Instance; }
         }
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using SharpGTA.Assets;
 using SharpGTA.Data;
 using SharpGTA.World;
 
@@ -123,6 +124,18 @@ namespace SharpGTA
         /// </summary>
         public virtual void ScanTrafficLights(StaticWorld world, PathGraph graph)
         {
+        }
+
+        /// <summary>
+        /// `ConvertBoneTag2BoneName` for this game. Bone ids are raw numbers that only mean
+        /// something inside one title (III is dense, VC is a sparse biped list), so the table lives
+        /// in the game module and Core only asks through this property. The base returns null,
+        /// which makes skinned animation fall back to name-only matching instead of guessing
+        /// another game's numbers.
+        /// </summary>
+        public virtual IPedBoneTable PedBones
+        {
+            get { return null; }
         }
     }
 }

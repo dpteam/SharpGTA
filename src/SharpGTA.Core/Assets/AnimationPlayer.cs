@@ -105,11 +105,21 @@ namespace SharpGTA.Assets
 
         public static AnimationPlayer Create(DffClump clump, IfpAnimation animation)
         {
+            return Create(clump, animation, null);
+        }
+
+        /// <summary>
+        /// Creates a player bound with the game's ped bone table, so skinned skeletons match
+        /// sequences by `ConvertBoneTag2BoneName` as well as by frame name.
+        /// </summary>
+        public static AnimationPlayer Create(DffClump clump, IfpAnimation animation,
+            IPedBoneTable bones)
+        {
             if (clump == null)
                 throw new ArgumentNullException("clump");
             if (animation == null)
                 throw new ArgumentNullException("animation");
-            return new AnimationPlayer(AnimationBinding.Bind(clump, animation));
+            return new AnimationPlayer(AnimationBinding.Bind(clump, animation, bones));
         }
 
         /// <summary>Advances the clip clock and resamples the pose. Negative deltas are rejected.</summary>

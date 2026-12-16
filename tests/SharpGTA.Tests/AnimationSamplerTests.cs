@@ -1,5 +1,7 @@
 using System;
 using SharpGTA.Assets;
+using SharpGTA.Games.III;
+using SharpGTA.Games.VC;
 using SharpGTA.IO;
 using SharpGTA.Mathematics;
 
@@ -157,25 +159,62 @@ namespace SharpGTA.Tests
         [Test]
         public void SkinnedClumpsMatchPedBoneTags()
         {
-            DffFrame frame = Frame("", -1, Vector3.Zero);
-            DffHAnimNode node = new DffHAnimNode();
-            node.Id = 0; // BONE_waist
-            DffHAnim hanim = new DffHAnim();
-            hanim.Nodes = new DffHAnimNode[] { node };
-            frame.HAnim = hanim;
-            DffClump clump = new DffClump();
-            clump.Frames = new DffFrame[] { frame };
-            clump.Atomics = new DffAtomic[] { SkinnedAtomic(0) };
-            clump.Geometries = new DffGeometry[] { new DffGeometry() };
-            IfpAnimation animation = Animation("walk",
+            IfpAnimation iiiAnimation = Animation("walk",
                 Sequence("Swaist", false, Frame(Quaternion.Identity, 0.0f)));
+            AnimationBinding waist = AnimationBinding.Bind(SkinnedClumpWithBoneId(0), iiiAnimation,
+                IIIPedBoneTable.Instance);
+            Assert.True(waist.IsSkinned);
+            Assert.Equal(1, waist.BoundCount);
+            Assert.True(object.ReferenceEquals(IIIPedBoneTable.Instance, waist.Bones));
+
+            // Id 9 is `Shead` in III and a hole in VC's sparse list, so the same skeleton binds the
+            // same sequence only under the table of the game it came from.
+            IfpAnimation headAnimation = Animation("walk",
+                Sequence("Shead", false, Frame(Quaternion.Identity, 0.0f)));
+            DffClump headClump = SkinnedClumpWithBoneId(9);
+            Assert.Equal(1, AnimationBinding.Bind(headClump, headAnimation,
+                IIIPedBoneTable.Instance).BoundCount);
+            Assert.Equal(0, AnimationBinding.Bind(headClump, headAnimation,
+                VCPedBoneTable.Instance).BoundCount);
+            Assert.Equal("Shead", PedBoneTables.NameOf(IIIPedBoneTable.Instance, 9));
+        }
+
+        [Test]
+        public void VcSkinnedClumpsMatchBipedBoneNames()
+        {
+            // VC tags are 3ds Max biped ids: 5 is `Head`, and the sequence carries that name.
+            IfpAnimation animation = Animation("walk",
+                Sequence("Head", false, Frame(Quaternion.Identity, 0.0f)),
+                Sequence("R Hand", false, Frame(Quaternion.Identity, 0.0f)));
+            DffClump clump = SkinnedClumpWithBoneIds(5, 24);
+
+            AnimationBinding binding = AnimationBinding.Bind(clump, animation,
+                VCPedBoneTable.Instance);
+            Assert.Equal(2, binding.BoundCount);
+            Assert.Equal(0, binding.UnboundSequences.Length);
+            Assert.Equal(0, binding.SequenceFrames[0]);
+            Assert.Equal(1, binding.SequenceFrames[1]);
+            Assert.Equal("Head", PedBoneTables.NameOf(VCPedBoneTable.Instance, 5));
+            // The III table knows nothing about tag 5 being a head, so it must not bind it.
+            Assert.Equal(0, AnimationBinding.Bind(clump, animation,
+                IIIPedBoneTable.Instance).BoundCount);
+        }
+
+        [Test]
+        public void SkinnedClumpsWithoutABoneTableMatchOnlyFrameNames()
+        {
+            // Core cannot own `ConvertBoneTag2BoneName`, so the table-less overload must stay
+            // honest: no bone aliases, sequences bind by frame name alone.
+            DffClump clump = SkinnedClumpWithBoneId(9);
+            IfpAnimation animation = Animation("walk",
+                Sequence("Shead", false, Frame(Quaternion.Identity, 0.0f)));
 
             AnimationBinding binding = AnimationBinding.Bind(clump, animation);
             Assert.True(binding.IsSkinned);
-            Assert.Equal(1, binding.BoundCount);
-            Assert.Equal("Swaist", AnimationBinding.PedBoneName(0));
-            Assert.Equal("Shead", AnimationBinding.PedBoneName(9));
-            Assert.True(AnimationBinding.PedBoneName(99) == null);
+            Assert.True(binding.Bones == null);
+            Assert.Equal(0, binding.BoundCount);
+            Assert.Equal(1, binding.UnboundSequences.Length);
+            Assert.Equal("Shead", binding.UnboundSequences[0]);
         }
 
         [Test]
@@ -338,6 +377,36 @@ namespace SharpGTA.Tests
             atomic.Geometry = geometry;
             atomic.GeometryIndex = geometryIndex;
             return atomic;
+        }
+
+        /// <summary>One-frame skinned clump whose only HAnim node carries the given ped bone id.</summary>
+        private static DffClump SkinnedClumpWithBoneId(int boneId)
+        {
+            return SkinnedClumpWithBoneIds(boneId);
+        }
+
+        /// <summary>
+        /// Skinned clump with one unnamed frame per bone id: names are deliberately empty so a match
+        /// can only come from the bone tag table, never from the frame name.
+        /// </summary>
+        private static DffClump SkinnedClumpWithBoneIds(params int[] boneIds)
+        {
+            DffFrame[] frames = new DffFrame[boneIds.Length];
+            for (int i = 0; i < boneIds.Length; i++)
+            {
+                DffFrame frame = Frame("", -1, Vector3.Zero);
+                DffHAnimNode node = new DffHAnimNode();
+                node.Id = boneIds[i];
+                DffHAnim hanim = new DffHAnim();
+                hanim.Nodes = new DffHAnimNode[] { node };
+                frame.HAnim = hanim;
+                frames[i] = frame;
+            }
+            DffClump clump = new DffClump();
+            clump.Frames = frames;
+            clump.Atomics = new DffAtomic[] { SkinnedAtomic(0) };
+            clump.Geometries = new DffGeometry[] { new DffGeometry() };
+            return clump;
         }
 
         private static void AssertNearQuaternion(Quaternion expected, Quaternion actual)
