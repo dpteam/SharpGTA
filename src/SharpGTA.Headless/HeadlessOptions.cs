@@ -32,6 +32,7 @@ namespace SharpGTA.Headless
             PathVerifyLength = 200.0f;
             SpawnCarSpeed = 12.0f;
             SpawnPedSpeed = 1.5f;
+            IfpBlendWeight = 0.5f;
         }
 
         public string Game { get; set; }
@@ -62,6 +63,10 @@ namespace SharpGTA.Headless
         public bool Skin { get; set; }
         public float IfpPlay { get; set; }
         public bool HasIfpPlay { get; set; }
+        /// <summary>`--ifp-blend`: second clip blended with the `--ifp-animation` clip.</summary>
+        public string IfpBlend { get; set; }
+        public float IfpBlendWeight { get; set; }
+        public bool HasIfpBlendWeight { get; set; }
         public bool AnimateActors { get; set; }
         public List<string> DffEntries { get; private set; }
         public ulong Ticks { get; set; }
@@ -202,6 +207,15 @@ namespace SharpGTA.Headless
                     case "--ifp-play":
                         options.IfpPlay = ParseSingle(Value(args, ref i, argument), "--ifp-play");
                         options.HasIfpPlay = true;
+                        break;
+                    case "--ifp-blend":
+                        options.IfpBlend = Value(args, ref i, argument);
+                        options.HasExplicitAssetAction = true;
+                        break;
+                    case "--ifp-blend-weight":
+                        options.IfpBlendWeight = ParseSingle(Value(args, ref i, argument),
+                            "--ifp-blend-weight");
+                        options.HasIfpBlendWeight = true;
                         break;
                     case "--animate-actors":
                         options.AnimateActors = true;
@@ -399,6 +413,12 @@ namespace SharpGTA.Headless
                     if (options.IfpPlay < 0.0f)
                         throw new CommandLineException("--ifp-play must not be negative.");
                 }
+                if (options.IfpBlend != null && options.IfpModel == null)
+                    throw new CommandLineException("--ifp-blend requires --ifp-model.");
+                if (options.HasIfpBlendWeight && options.IfpBlend == null)
+                    throw new CommandLineException("--ifp-blend-weight requires --ifp-blend.");
+                if (options.IfpBlendWeight < 0.0f || options.IfpBlendWeight > 1.0f)
+                    throw new CommandLineException("--ifp-blend-weight must be between 0 and 1.");
                 if (options.AnimateActors)
                 {
                     if (!options.HasSpawnCars && options.SpawnPedCount == 0)
