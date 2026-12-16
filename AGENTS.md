@@ -49,6 +49,7 @@ powershell -NoProfile -File tools/test-d3d9.ps1
 powershell -NoProfile -File tools/test-launcher.ps1
 powershell -NoProfile -File tools/test-model.ps1
 powershell -NoProfile -File tools/test-world.ps1
+powershell -NoProfile -File tools/package-release.ps1
 # При наличии оригинальных деревьев в refs/:
 powershell -NoProfile -File tools/test-real-assets.ps1
 ```
