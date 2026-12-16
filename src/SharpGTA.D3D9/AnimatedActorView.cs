@@ -24,9 +24,9 @@ namespace SharpGTA.D3D9
     ///   every frame, because the streamed buffers are shared with every other placement of that
     ///   model. `mode=skinned`, one buffer rewrite per mesh per frame.
     ///
-    /// Skinned vertices are produced in the space of the clump's HAnim hierarchy parent, so their
-    /// draw transform is `restFrameWorld[HierarchyParent] * placement`, not the atomic's frame
-    /// transform - `SkinBinding` divides that frame out on purpose.
+    /// Skinned vertices are produced in the space of the clump's skin reference frame, so their
+    /// draw transform is `restFrameWorld[ReferenceFrame] * placement`, not the atomic's frame
+    /// transform - `SkinBinding` divides that frame out on purpose (`invAtomicLTM` in librw).
     ///
     /// The clip is root-locked: III `walk_civi` moves the root 1.567 units forward per cycle (it is
     /// a locomotion mover, see `IFP-Play`), and the actor's position is owned by the path follower
@@ -152,7 +152,7 @@ namespace SharpGTA.D3D9
                 RenderVertex[] rest;
                 try
                 {
-                    skinBinding = SkinBinding.Bind(clumps[atomicClump[i]], skin);
+                    skinBinding = SkinBinding.Bind(clumps[atomicClump[i]], skin, boneTable);
                     // The bind skeleton must reproduce the stored vertices exactly - the same
                     // self-check the headless `IFP-Skin:` diagnostic uses - otherwise the bone to
                     // frame mapping is wrong and the deformed mesh is garbage that happens to be
@@ -343,9 +343,9 @@ namespace SharpGTA.D3D9
                 }
                 pendingUploads.Add(i);
                 lastDeformed[i] = deformed;
-                int parent = skinBindings[i].HierarchyParent;
-                drawTransforms[i] = parent >= 0 && parent < restWorld[clump].Length
-                    ? restWorld[clump][parent]
+                int reference = skinBindings[i].ReferenceFrame;
+                drawTransforms[i] = reference >= 0 && reference < restWorld[clump].Length
+                    ? restWorld[clump][reference]
                     : restWorld[clump][0];
             }
 

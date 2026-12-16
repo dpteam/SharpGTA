@@ -745,18 +745,19 @@ function Test-SkinnedActor([string]$viceCityRoot) {
     Write-Host "PASS VC skinned ped uploads its deformed pose: $($final.Value)"
     Write-Host "PASS VC skinned frame differs from the T-pose in $changed pixels and survives Reset."
 
-    # Old-format skins must be reported, never skinned with a guessed bone mapping.
+    # Old-format VC skins resolve their bones through the HAnim node ids now, so `male01` must
+    # skin and upload too. A guessed bone mapping would break the bind-pose self-check.
     [string[]]$legacyLog = @(& $exe @common --frames 6 --spawn-model male01 --animate-ped WALK_civi 2>&1 |
         ForEach-Object { $_.ToString() })
     if ($LASTEXITCODE -ne 0) { throw "Old-skin VC run failed." }
     $legacyText = [string]::Join("`n", $legacyLog)
-    if ($legacyText -notmatch "World-Skin-Unsupported: atomic=0 old=yes split=no reason=") {
-        throw "Old-format VC skin was not reported: $legacyText"
+    if ($legacyText -notmatch "World-Skin: actors=1 model=male01 clip=WALK_civi mode=skinned .* skinnedGeometries=1 .* unsupported=0 .* bindDelta=0") {
+        throw "Old-format VC skin was not skinned: $legacyText"
     }
-    if ($legacyText -notmatch "World-Skin: .* mode=rigid .* skinnedGeometries=0 .* unsupported=1 .* uploadedVertices=0") {
-        throw "Old-format VC skin pretended to be skinned: $legacyText"
+    if ($legacyText -notmatch "World-Skin-Final: frames=6 uploads=6 .* maxDelta=[1-9][\d.]* .* bindDelta=0") {
+        throw "Old-format VC skin did not upload deformed vertices: $legacyText"
     }
-    Write-Host "PASS old-format VC skin is reported instead of being guessed."
+    Write-Host "PASS old-format VC skin is skinned through its HAnim node ids."
 }
 
 function Invoke-WorldExpect([string]$name, [string[]]$arguments, [int]$expectedCode,
