@@ -13,6 +13,8 @@
 ```powershell
 dotnet build SharpGTA.sln -c Release
 powershell -NoProfile -File tools/test.ps1
+# Релизный пакет: artifacts/release/SharpGTA + artifacts/SharpGTA-net40-Windows.zip
+powershell -NoProfile -File tools/package-release.ps1
 # На Windows с рабочим D3D9: managed x86/x64 ABI + живой GPU smoke.
 powershell -NoProfile -File tools/test-d3d9.ps1
 # Если оригинальные деревья лежат в refs/, дополнительно:
@@ -25,12 +27,11 @@ powershell -NoProfile -File tools/test-real-assets.ps1
 
 ## GitHub Actions и артефакты
 
-CI на `windows-latest` собирает `net40` и `net9.0`, запускает все tests и static checks, а затем публикует артефакты на 30 дней:
+CI на `windows-latest` собирает `net40` и `net9.0`, запускает все tests и static checks, а затем публикует один артефакт на 30 дней:
 
-- **`SharpGTA-net40-Windows`** — готовый EXE/DLL/ZIP для скачивания через **Actions → run → Artifacts**;
-- **`SharpGTA-Source`** — исходники и документация.
+- **`SharpGTA-net40-Windows`** — каталог `SharpGTA/` с EXE/DLL/config, `README.md`, `NOTICE.md` и `docs/`; скачивается через **Actions → run → Artifacts**. Вложенных ZIP, `.pdb`, `refs/`, `obj/` и `bin/` внутри нет, исходники — обычный git checkout (**Code → Download ZIP**).
 
-Оригинальные игровые ресурсы в артефакты не входят; на чистом CI real-asset suite корректно помечается `SKIP`. Подробности — в [docs/CI.md](docs/CI.md).
+Оригинальные игровые ресурсы в артефакты не входят; на чистом CI real-asset suite корректно помечается `SKIP`. Подробности и локальная упаковка (`tools/package-release.ps1`) — в [docs/CI.md](docs/CI.md).
 
 ## Headless
 
