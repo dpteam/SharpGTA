@@ -56,6 +56,40 @@ namespace SharpGTA.Tests
             }
         }
 
+        /// <summary>
+        /// One COLL model whose only primitive is a single line segment. The legacy record has no
+        /// surface, piece or radius, which is exactly what the real files store.
+        /// </summary>
+        internal static byte[] CreateLineCollision(string modelName, Vector3 first, Vector3 second)
+        {
+            using (MemoryStream stream = new MemoryStream())
+            {
+                BinaryWriter writer = new BinaryWriter(stream);
+                writer.Write(ColFile.ModelIdent);
+                writer.Write(0u);
+                WriteName(writer, modelName);
+                writer.Write(4.0f); // bounding radius
+                WriteVector(writer, Vector3.Zero);
+                WriteVector(writer, new Vector3(Math.Min(first.X, second.X) - 1.0f,
+                    Math.Min(first.Y, second.Y) - 1.0f, Math.Min(first.Z, second.Z) - 1.0f));
+                WriteVector(writer, new Vector3(Math.Max(first.X, second.X) + 1.0f,
+                    Math.Max(first.Y, second.Y) + 1.0f, Math.Max(first.Z, second.Z) + 1.0f));
+                WriteCount(writer, 0); // spheres
+                WriteCount(writer, 1); // lines
+                WriteVector(writer, first);
+                WriteVector(writer, second);
+                WriteCount(writer, 0); // boxes
+                WriteCount(writer, 0); // vertices
+                WriteCount(writer, 0); // triangles
+
+                long end = stream.Position;
+                stream.Position = 4;
+                writer.Write((uint)(end - 8));
+                writer.Flush();
+                return stream.ToArray();
+            }
+        }
+
         private static void WriteName(BinaryWriter writer, string name)
         {
             byte[] bytes = Encoding.ASCII.GetBytes(name);
@@ -112,6 +146,43 @@ namespace SharpGTA.Tests
             Assert.Near(0.707107f, diagonal.X, 0.001f);
             Assert.Near(-0.707107f, diagonal.Y, 0.001f);
             Assert.Near(0.0f, diagonal.Z, 0.001f);
+        }
+
+        [Test]
+        public void WorldRayHitsPlacedCollLinesAndKeepsTheNearestHit()
+        {
+            WorldTestDefinition definition = new WorldTestDefinition(GameId.III, DataSchema.III, 32);
+            ModelRegistry registry = new ModelRegistry(definition);
+            CollisionRepository collisions = new CollisionRepository(registry);
+            collisions.Add(WorldTestAssets.CreateBoxCollision("ground", 20.0f, -1.0f, 0.0f), 0);
+            collisions.Add(WorldTestAssets.CreateLineCollision("fence",
+                new Vector3(0.0f, -20.0f, 1.0f), new Vector3(0.0f, 20.0f, 1.0f)), 0);
+            registry.Bind(new IdeReader(DataSchema.III).Read(
+                "objs\n1, ground, generic, 1, 100, 0\nend\n" +
+                "objs\n12, fence, generic, 1, 100, 0\nend\n"));
+            StaticWorld world = new StaticWorld();
+            world.Bind(new IplReader(DataSchema.III).Read(
+                "inst\n1, ground, 0, 0, 0, 1, 1, 1, 0, 0, 1, 1\n" +
+                "12, fence, 5, 0, 0, 1, 1, 1, 0, 0, 1, 1\nend\n"),
+                registry, new LoadReport());
+
+            StaticWorldHit hit;
+            // The fence, not the ground box, is the nearest thing on this chest-high ray.
+            Assert.True(world.QueryRay(new Vector3(0.0f, 0.0f, 1.0f), new Vector3(1.0f, 0.0f, 0.0f),
+                20.0f, out hit));
+            Assert.Equal(ColShapeType.Line, hit.ShapeType);
+            Assert.Equal("fence", hit.Instance.Model.Name);
+            Assert.Near(5.0f, hit.Distance, 0.01f);
+            Assert.Near(-1.0f, hit.Normal.X, 0.01f);
+
+            // Above the fence line the ray passes over it.
+            Assert.False(world.QueryRay(new Vector3(0.0f, 0.0f, 3.0f), new Vector3(1.0f, 0.0f, 0.0f),
+                20.0f, out hit), "A ray above the fence line hit something.");
+
+            // The ground query still only reports floors, so the same X/Y sees the ground box.
+            Assert.True(world.QueryVertical(5.0f, 0.0f, -5.0f, 10.0f, out hit));
+            Assert.Equal(ColShapeType.Box, hit.ShapeType);
+            Assert.Near(10.0f, hit.Distance, 0.01f);
         }
 
         [Test]

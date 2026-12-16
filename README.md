@@ -20,7 +20,7 @@
 
 **Это рабочий headless-фундамент, а не playable-порт.**
 
-Уже работают: профили III/VC, DAT/IDE/IPL/COLL/IMG/GXT, static non-native DFF с geometry/materials/BinMesh, D3D8 TXD с mipmaps и RGBA decode, HAnim/Skin/MatFX readers, IFP-пакеты анимаций с сэмплированием, CPU-скиннингом, playback и смешиванием клипов, статические IPL-объекты и COLL-запросы, path graph с трафиком, движением персонажа и светофорами, MSHTML Launcher, интерактивное меню GTA III и streamed static world preview с draw-distance/LOD на оригинальных данных.
+Уже работают: профили III/VC, DAT/IDE/IPL/COLL/IMG/GXT, static non-native DFF с geometry/materials/BinMesh, D3D8 TXD с mipmaps и RGBA decode, HAnim/Skin/MatFX readers, IFP-пакеты анимаций с сэмплированием, CPU-скиннингом, playback и смешиванием клипов, статические IPL-объекты и COLL-запросы (sphere/box/triangle и line-сегменты как тонкие препятствия), path graph с трафиком, движением персонажа и светофорами, MSHTML Launcher, интерактивное меню GTA III и streamed static world preview с draw-distance/LOD на оригинальных данных.
 
 Чего ещё нет: SCM и миссий, динамической физики (`CPhysical`), полноценных педов/транспорта как gameplay-систем, полного игрового renderer, звука, сохранений и VC frontend.
 
@@ -71,6 +71,8 @@ SharpGTA.Headless.exe --game vc --root "D:\Games\GTA Vice City" --verbose
 
 # Отдельные проверки.
 SharpGTA.Headless.exe --root "D:\Games\GTA III" --standard --query-ground 10 20 -5 100
+SharpGTA.Headless.exe --root "D:\Games\GTA III" --standard --query-ray 812 -936 37 1 0 0 --ray-distance 40
+SharpGTA.Headless.exe --root "D:\Games\GTA III" --standard --coll-lines
 SharpGTA.Headless.exe --root "D:\Games\GTA III" --standard --query-zone 812 -936 36 --query-path 0 0 --query-path-nearest 812 -936 36
 SharpGTA.Headless.exe --root "D:\Games\GTA III" --gxt TEXT/AMERICAN.GXT --gxt-key MAIN
 SharpGTA.Headless.exe --root "D:\Games\GTA III" --standard --rw-entry PLAYER.DFF
@@ -190,6 +192,7 @@ src\SharpGTA.D3D9\bin\Release\net40\SharpGTA.D3D9.exe --model player --game iii 
 Первый кусок «играбельного» движения — `CharacterMoveModule`:
 
 - `--walk X Y Z DX DY SPEED` спавнит одного педа и ведёт его по вводу, а `StaticWorld.QueryRay` (луч по COLL) плюс три зонда на высоте груди не дают пройти сквозь стену и заставляют скользить вдоль неё.
+- COLL line-сегменты тоже работают как препятствие: `RayCast` тестирует сегмент как капсулу радиусом 10 см (`CollisionGeometry.DefaultLineRadius`), нормаль берётся перпендикулярно сегменту, поэтому забор из линий останавливает и отклоняет так же, как box. Ground-запрос линии намеренно пропускает: провод — не пол.
 - Вертикаль повторяет `CPhysical::ApplyGravity` (`GRAVITY = 0.008`), поэтому шаг с края — это настоящее падение с приземлением, а не телепорт вниз.
 - Тело — два кольца зондов (0.45 и грудь), так что бордюр перешагивается, а низкая стенка 0.6 блокирует.
 - Другие актёры — цилиндры (`ActorLimit`): в педа или машину персонаж упрётся, но не толкнёт их — реакция односторонняя, общего решателя ещё нет.

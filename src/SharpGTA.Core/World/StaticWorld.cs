@@ -177,9 +177,11 @@ namespace SharpGTA.World
 
         /// <summary>
         /// Casts a world-space ray through static collision only. Used by characters and probes
-        /// that need a horizontal sweep; the vertical query above stays the cheap path for ground.
-        /// Instance transforms are rigid (IPL scale is parsed but not applied), so the local hit
-        /// distance is the world distance.
+        /// that need a horizontal sweep; the vertical query above stays the cheap path for ground
+        /// and deliberately ignores lines. Instance transforms are rigid (IPL scale is parsed but
+        /// not applied), so the local hit distance is the world distance. Stored COLL lines take
+        /// part here as thin capsule obstacles (fences, wires, kerbs), which is what makes them
+        /// usable for wall sliding.
         /// </summary>
         public bool QueryRay(Vector3 origin, Vector3 direction, float maxDistance, out StaticWorldHit hit)
         {
@@ -720,7 +722,10 @@ namespace SharpGTA.World
             Vector3 localDirection = InverseTransformDirection(transform, worldDirection);
             Ray localRay = new Ray(localOrigin, localDirection, maxZ - minZ);
             ColHit localHit;
-            if (!collision.RayCast(localRay, out localHit) || localHit.Distance >= closest)
+            // Ground queries ignore stored lines: a wire or a kerb line is an obstacle, and the
+            // original `CCollision::ProcessVerticalLine` never tests `model.lines` either.
+            if (!collision.RayCast(localRay, CollisionGeometry.DefaultLineRadius, false, out localHit) ||
+                localHit.Distance >= closest)
                 return;
 
             Vector3 worldPosition = transform.TransformPoint(localHit.Position);

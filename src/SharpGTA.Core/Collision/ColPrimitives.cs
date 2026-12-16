@@ -109,7 +109,9 @@ namespace SharpGTA.Collision
     {
         Sphere,
         Box,
-        Triangle
+        Triangle,
+        /// <summary>A legacy line segment; it has no surface/piece record in the file.</summary>
+        Line
     }
 
     public struct ColHit

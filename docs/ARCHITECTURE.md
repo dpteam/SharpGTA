@@ -159,7 +159,7 @@ Car-связи несут `CCarPathLink`: `LinkDirection` (нормализов�
 - IDE model metadata не содержит mesh/RW handles.
 - IPL inst создаёт static placement с transform по `angle = -2*acos(w)` и stored axis. Scale сохраняется, но не применяется, как в исходном `LoadObjectInstance`.
 - Sector grid 100×100, диапазон −2000…2000, sector 40. Объекты вне/на границе grid попадают в отдельный список.
-- `QueryVertical` трансформирует world ray в local model space, выполняет sphere/box/triangle query и возвращает ближайший world hit. COLL lines хранятся, но в query не участвуют.
+- `QueryVertical` трансформирует world ray в local model space, выполняет sphere/box/triangle query и возвращает ближайший world hit. COLL lines тоже участвуют в запросах: `RayCast` тестирует сохранённый сегмент как капсулу с `CollisionGeometry.DefaultLineRadius` (10 см), потому что `CColLine` в re3 — это только `p0`/`p1` без радиуса и материала, а нулевая толщина даст measure-zero цель. Нормаль — перпендикуляр от сегмента к точке луча в плоскости XY, поэтому тело скользит вдоль забора как вдоль стены. `QueryVertical`/`QueryGround` линии намеренно пропускают: провод или бордюрная линия — препятствие, а не пол (`CCollision::ProcessVerticalLine` в оригинале тоже не смотрит `model.lines`). `--coll-lines` печатает `World-Coll-Lines:` с числом линий и hit rate пробных лучей.
 - Для VC до первого IPL все COLL entries из IMG читаются синхронно в slot order, как начальный `CColStore.LoadAllCollision`. Bounds-based streaming/eviction пока не реализованы.
 - Это **не** dynamic `CWorld`, full line-of-sight, physics, LOD/streaming lifecycle или полный VC `CColStore`. Late COLL replacement обновляет broad phase, но не создаёт gameplay objects.
 

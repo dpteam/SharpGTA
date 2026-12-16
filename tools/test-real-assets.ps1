@@ -24,7 +24,7 @@ try {
         $code = $LASTEXITCODE
         $text = $output | Out-String
         if ($code -ne 0) { throw "$name failed with exit code ${code}:`n$text" }
-        $summary = $output | Where-Object { "$_" -match "^(Assets:|Entities:|World-Data:|Path-Graph:|Path-Groups:|Path-Lanes:|Path-Lights:|Path-Follow:|Path-Traffic:|GXT:|RW:|DFF:|DFF-Scan:|TXD:|TXD-Scan:|IFP:|IFP-Scan:|Ground:|Zone:|Path:|Path-Nearest:|Path-Route:|Path-Verify:|Building:|Render-Preview:|Render-Resources:)" }
+        $summary = $output | Where-Object { "$_" -match "^(Assets:|Entities:|World-Data:|Path-Graph:|Path-Groups:|Path-Lanes:|Path-Lights:|Path-Follow:|Path-Traffic:|GXT:|RW:|DFF:|DFF-Scan:|TXD:|TXD-Scan:|IFP:|IFP-Scan:|Ground:|Ray:|World-Coll-Lines:|Zone:|Path:|Path-Nearest:|Path-Route:|Path-Verify:|Building:|Render-Preview:|Render-Resources:)" }
         $summary | ForEach-Object { Write-Host "$_" }
         return $text
     }
@@ -35,11 +35,19 @@ try {
         $common = @("--game", $game, "--root", $gameRoot)
         $ground = if ($game -eq "iii") { @("812", "-936") } else { @("-864", "-575") }
         $zoneZ = if ($game -eq "iii") { "36" } else { "10" }
-        $standard = Invoke-Case "$game standard and world queries net40" $net40 ($common + @("--standard", "--verify-paths", "--query-ground", $ground[0], $ground[1], "-50", "100", "--query-zone", $ground[0], $ground[1], $zoneZ, "--query-path", "0", "0", "--query-path-nearest", $ground[0], $ground[1], $zoneZ, "--path-radius", "200", "--ticks", "1")) $false
+        $standard = Invoke-Case "$game standard and world queries net40" $net40 ($common + @("--standard", "--verify-paths", "--query-ground", $ground[0], $ground[1], "-50", "100", "--query-zone", $ground[0], $ground[1], $zoneZ, "--query-path", "0", "0", "--query-path-nearest", $ground[0], $ground[1], $zoneZ, "--path-radius", "200", "--coll-lines", "--query-ray", $ground[0], $ground[1], "1000", "0", "0", "-1", "--ray-distance", "2000", "--ticks", "1")) $false
         if ($standard -notmatch "dat=2" -or $standard -notmatch "models=[1-9]" -or $standard -notmatch "instances=[1-9]") {
             throw "$game standard output has no loaded models/instances."
         }
         if ($standard -notmatch "Ground: hit=true model=") { throw "$game real static ground query failed." }
+        # The shipped III/VC COLL payloads store no line segments at all; a nonzero count here
+        # would mean the reader started inventing them.
+        if ($standard -notmatch "World-Coll-Lines: models=0 lines=0 probed=0 hits=0 hitRate=0\.000 radius=0\.1") {
+            throw "$game real COLL line summary changed: $($standard -split "`n" | Where-Object { $_ -match 'World-Coll-Lines:' })"
+        }
+        if ($standard -notmatch "Ray: origin=\(" -or $standard -notmatch " hit=true model=\S+ shape=triangle ") {
+            throw "$game real collision ray query did not hit a triangle."
+        }
         # Entity pools must cover every placement with original pool sizes and no overflow.
         if ($standard -notmatch "Entities: buildings=\d+/\d+ dummies=\d+/\d+ treadables=\d+/\d+ objects=\d+/\d+ rejected=0 objectData=[1-9]") {
             throw "$game entity pools did not cover every map placement."

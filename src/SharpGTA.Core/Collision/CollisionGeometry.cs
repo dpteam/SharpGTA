@@ -9,6 +9,16 @@ namespace SharpGTA.Collision
         private const double BarycentricTolerance = 1.0e-12;
 
         /// <summary>
+        /// Radius that gives a stored COLL line thickness when it acts as an obstacle. re3
+        /// `CColLine` (src/collision/ColLine.h) is only `p0`, `p1` and two padding ints, and the
+        /// shipped III/VC COLL payloads store no radius or material for a line, so a
+        /// zero-thickness segment is a measure-zero target for a ray: fences, wires and kerb
+        /// lines would never be hit. The engine therefore treats a line as a thin capsule and
+        /// this is that radius. Zero still gives the exact geometric test.
+        /// </summary>
+        public const float DefaultLineRadius = 0.1f;
+
+        /// <summary>
         /// Builds the PC ColTrianglePlane: normal = normalize(cross(vc-va, vb-va)),
         /// distance = dot(normal, va). Degenerate planes have zero normal/distance.
         /// </summary>
@@ -44,11 +54,29 @@ namespace SharpGTA.Collision
                 (float)distance, false);
         }
 
-        /// <summary>Returns the closest non-negative hit on spheres, boxes, and triangles.</summary>
+        /// <summary>
+        /// Returns the closest non-negative hit on spheres, boxes, triangles and lines. Lines
+        /// carry <see cref="DefaultLineRadius"/> thickness because the stored record has none.
+        /// </summary>
         public static bool RayCast(ColModel model, Ray ray, out ColHit hit)
+        {
+            return RayCast(model, ray, DefaultLineRadius, true, out hit);
+        }
+
+        /// <summary>
+        /// Returns the closest non-negative hit on spheres, boxes and triangles. Lines are
+        /// included only when <paramref name="includeLines"/> is set: a fence or a wire line is
+        /// an obstacle for a sight or sweep ray, but it is not a floor, so the vertical ground
+        /// query leaves them out just as `CCollision::ProcessVerticalLine` never tests
+        /// `model.lines`.
+        /// </summary>
+        public static bool RayCast(ColModel model, Ray ray, float lineRadius, bool includeLines,
+            out ColHit hit)
         {
             if (model == null)
                 throw new ArgumentNullException("model");
+            if (float.IsNaN(lineRadius) || float.IsInfinity(lineRadius) || lineRadius < 0.0f)
+                lineRadius = DefaultLineRadius;
 
             hit = new ColHit();
             RayState state;
@@ -101,6 +129,22 @@ namespace SharpGTA.Collision
                         ColShapeType.Triangle, i);
                 }
             }
+
+            // Lines are tested last so an exact distance tie keeps resolving to the shapes the
+            // query already supported; the nearest-hit rule itself is unchanged.
+            for (int i = 0; includeLines && i < model.Lines.Length; i++)
+            {
+                double distance;
+                Vector3 normal;
+                if (TryIntersectLine(state, model.Lines[i], lineRadius, out distance, out normal) &&
+                    IsCloser(distance, state.MaxDistance, closest, found))
+                {
+                    closest = distance;
+                    found = true;
+                    // A legacy COLL line record has no surface or piece byte at all.
+                    hit = CreateHit(state, distance, normal, 0, 0, ColShapeType.Line, i);
+                }
+            }
             return found;
         }
 
@@ -115,7 +159,145 @@ namespace SharpGTA.Collision
                 maxZ = temporary;
             }
             Ray ray = new Ray(new Vector3(x, y, maxZ), new Vector3(0.0f, 0.0f, -1.0f), maxZ - minZ);
-            return RayCast(model, ray, out hit);
+            return RayCast(model, ray, DefaultLineRadius, false, out hit);
+        }
+
+        /// <summary>
+        /// Intersects a ray with one stored line segment as a capsule of
+        /// <paramref name="radius"/> thickness. The reported distance is the closest-approach
+        /// point along the ray (an overshoot bounded by the radius), and the normal is the
+        /// perpendicular from the segment to that point, which is exactly the direction a body
+        /// slides along. With a zero radius only a mathematically exact crossing hits.
+        /// </summary>
+        public static bool TryIntersectLine(Ray ray, ColLine line, float radius,
+            out float distance, out Vector3 normal)
+        {
+            distance = 0.0f;
+            normal = Vector3.Zero;
+            RayState state;
+            if (!TryCreateRay(ray, out state))
+                return false;
+            double hitDistance;
+            Vector3 hitNormal;
+            if (!TryIntersectLine(state, line, radius, out hitDistance, out hitNormal))
+                return false;
+            distance = (float)hitDistance;
+            normal = hitNormal;
+            return true;
+        }
+
+        private static bool TryIntersectLine(RayState ray, ColLine line, double radius,
+            out double distance, out Vector3 normal)
+        {
+            distance = 0.0;
+            normal = Vector3.Zero;
+            if (!IsFinite(line.P0) || !IsFinite(line.P1))
+                return false;
+            if (double.IsNaN(radius) || double.IsInfinity(radius) || radius < 0.0)
+                return false;
+
+            double segmentX = (double)line.P1.X - line.P0.X;
+            double segmentY = (double)line.P1.Y - line.P0.Y;
+            double segmentZ = (double)line.P1.Z - line.P0.Z;
+            double segmentLengthSquared = segmentX * segmentX + segmentY * segmentY + segmentZ * segmentZ;
+
+            // Closest approach between the ray segment (unit direction, [0, MaxDistance]) and the
+            // stored segment (parameter in [0, 1]); the same clamp-for-clamp order as the standard
+            // segment/segment routine, in double to keep grazing cases stable.
+            double originX = (double)ray.OriginX - line.P0.X;
+            double originY = (double)ray.OriginY - line.P0.Y;
+            double originZ = (double)ray.OriginZ - line.P0.Z;
+            double alongRay = ray.DirectionX * originX + ray.DirectionY * originY + ray.DirectionZ * originZ;
+            double alongSegment = segmentX * originX + segmentY * originY + segmentZ * originZ;
+            double cross = ray.DirectionX * segmentX + ray.DirectionY * segmentY + ray.DirectionZ * segmentZ;
+
+            double onRay = 0.0;
+            double onSegment;
+            if (segmentLengthSquared > 0.0)
+            {
+                double denominator = segmentLengthSquared - cross * cross;
+                if (denominator > 0.0)
+                {
+                    onRay = (cross * alongSegment - segmentLengthSquared * alongRay) / denominator;
+                    onRay = Clamp(onRay, 0.0, ray.MaxDistance);
+                    onSegment = (alongSegment + cross * onRay) / segmentLengthSquared;
+                    onSegment = Clamp(onSegment, 0.0, 1.0);
+                    onRay = Clamp(cross * onSegment - alongRay, 0.0, ray.MaxDistance);
+                }
+                else
+                {
+                    // Parallel line and ray: the closest point on the segment is the projection
+                    // of the ray origin, which keeps a body sliding along a fence in contact.
+                    onSegment = Clamp(alongSegment / segmentLengthSquared, 0.0, 1.0);
+                    onRay = Clamp(cross * onSegment - alongRay, 0.0, ray.MaxDistance);
+                }
+            }
+            else
+            {
+                // Degenerate record (p0 == p1): treat the line as a point.
+                onSegment = 0.0;
+                onRay = Clamp(-alongRay, 0.0, ray.MaxDistance);
+            }
+
+            double rayX = ray.OriginX + ray.DirectionX * onRay;
+            double rayY = ray.OriginY + ray.DirectionY * onRay;
+            double rayZ = ray.OriginZ + ray.DirectionZ * onRay;
+            double lineX = line.P0.X + segmentX * onSegment;
+            double lineY = line.P0.Y + segmentY * onSegment;
+            double lineZ = line.P0.Z + segmentZ * onSegment;
+            double offsetX = rayX - lineX;
+            double offsetY = rayY - lineY;
+            double offsetZ = rayZ - lineZ;
+            double offsetLengthSquared = offsetX * offsetX + offsetY * offsetY + offsetZ * offsetZ;
+            if (!IsFinite(offsetLengthSquared) || offsetLengthSquared > radius * radius)
+                return false;
+
+            distance = onRay;
+            double offsetLength = Math.Sqrt(offsetLengthSquared);
+            if (offsetLength > 1.0e-9)
+            {
+                // Capsule normal: perpendicular to the segment, facing the ray.
+                double inverse = 1.0 / offsetLength;
+                normal = new Vector3((float)(offsetX * inverse), (float)(offsetY * inverse),
+                    (float)(offsetZ * inverse));
+                return true;
+            }
+
+            // Exact touch: a point has no unique perpendicular, so fall back to the horizontal
+            // face a fence would present, and to the horizontal offset for a vertical post.
+            double horizontal = Math.Sqrt(segmentX * segmentX + segmentY * segmentY);
+            if (horizontal > 1.0e-9)
+            {
+                double normalX = -segmentY / horizontal;
+                double normalY = segmentX / horizontal;
+                if (normalX * originX + normalY * originY < 0.0)
+                {
+                    normalX = -normalX;
+                    normalY = -normalY;
+                }
+                normal = new Vector3((float)normalX, (float)normalY, 0.0f);
+                return true;
+            }
+            double flatX = ray.OriginX - lineX;
+            double flatY = ray.OriginY - lineY;
+            double flatLength = Math.Sqrt(flatX * flatX + flatY * flatY);
+            if (flatLength > 1.0e-9)
+            {
+                normal = new Vector3((float)(flatX / flatLength), (float)(flatY / flatLength), 0.0f);
+                return true;
+            }
+            normal = new Vector3((float)-ray.DirectionX, (float)-ray.DirectionY,
+                (float)-ray.DirectionZ);
+            return true;
+        }
+
+        private static double Clamp(double value, double minimum, double maximum)
+        {
+            if (double.IsNaN(value))
+                return minimum;
+            if (value < minimum)
+                return minimum;
+            return value > maximum ? maximum : value;
         }
 
         private static bool TryIntersectSphere(RayState ray, ColSphere sphere,

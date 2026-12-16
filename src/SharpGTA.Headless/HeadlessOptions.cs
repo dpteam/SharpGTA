@@ -34,6 +34,7 @@ namespace SharpGTA.Headless
             SpawnCarSpeed = 12.0f;
             SpawnPedSpeed = 1.5f;
             IfpBlendWeight = 0.5f;
+            RayDistance = 100.0f;
         }
 
         public string Game { get; set; }
@@ -82,6 +83,18 @@ namespace SharpGTA.Headless
         public float GroundY { get; set; }
         public float GroundMinZ { get; set; }
         public float GroundMaxZ { get; set; }
+        /// <summary>`--query-ray`: one world-space collision ray, lines included.</summary>
+        public bool HasRayQuery { get; set; }
+        public float RayX { get; set; }
+        public float RayY { get; set; }
+        public float RayZ { get; set; }
+        public float RayDirectionX { get; set; }
+        public float RayDirectionY { get; set; }
+        public float RayDirectionZ { get; set; }
+        public float RayDistance { get; set; }
+        public bool HasRayDistance { get; set; }
+        /// <summary>`--coll-lines`: summary of placed COLL line segments and probe hits.</summary>
+        public bool CollLines { get; set; }
         public bool HasZoneQuery { get; set; }
         public float ZoneX { get; set; }
         public float ZoneY { get; set; }
@@ -271,6 +284,30 @@ namespace SharpGTA.Headless
                         options.GroundMaxZ = ParseSingle(Value(args, ref i, argument), argument);
                         options.HasGroundQuery = true;
                         break;
+                    case "--query-ray":
+                        if (i + 6 >= args.Length)
+                            throw new CommandLineException("--query-ray needs X Y Z DX DY DZ.");
+                        options.RayX = ParseSingle(Value(args, ref i, argument), argument);
+                        options.RayY = ParseSingle(Value(args, ref i, argument), argument);
+                        options.RayZ = ParseSingle(Value(args, ref i, argument), argument);
+                        options.RayDirectionX = ParseSingle(Value(args, ref i, argument), argument);
+                        options.RayDirectionY = ParseSingle(Value(args, ref i, argument), argument);
+                        options.RayDirectionZ = ParseSingle(Value(args, ref i, argument), argument);
+                        if (options.RayDirectionX == 0.0f && options.RayDirectionY == 0.0f &&
+                            options.RayDirectionZ == 0.0f)
+                            throw new CommandLineException("--query-ray direction must be non-zero.");
+                        options.HasRayQuery = true;
+                        break;
+                    case "--ray-distance":
+                        options.RayDistance = ParseSingle(Value(args, ref i, argument), argument);
+                        if (!(options.RayDistance > 0.0f))
+                            throw new CommandLineException("--ray-distance must be positive.");
+                        options.HasRayDistance = true;
+                        break;
+                    case "--coll-lines":
+                        // Only summarises the loaded world, so it must not suppress --standard.
+                        options.CollLines = true;
+                        break;
                     case "--query-zone":
                         options.ZoneX = ParseSingle(Value(args, ref i, argument), argument);
                         options.ZoneY = ParseSingle(Value(args, ref i, argument), argument);
@@ -448,6 +485,13 @@ namespace SharpGTA.Headless
                     throw new CommandLineException("--render-preview requires at least one --dff or --dff-entry.");
                 if (options.HasGroundQuery)
                     options.HasExplicitAssetAction = true;
+                if (options.HasRayQuery)
+                    options.HasExplicitAssetAction = true;
+                if (options.HasRayDistance && !options.HasRayQuery)
+                {
+                    // A bare distance would silently do nothing without a ray to cast.
+                    throw new CommandLineException("--ray-distance requires --query-ray.");
+                }
                 bool needsRoot = options.Standard || options.DatPaths.Count != 0 || options.ImagePaths.Count != 0 ||
                     options.GxtPath != null || options.RenderWarePaths.Count != 0 || options.RenderWareEntries.Count != 0 ||
                     options.DffPaths.Count != 0 || options.DffEntries.Count != 0 || options.DffScan ||
@@ -456,7 +500,8 @@ namespace SharpGTA.Headless
                     options.HasGroundQuery || options.HasZoneQuery || options.HasPathQuery ||
                     options.HasBuildingQuery || options.HasSpawnObjects || options.RenderPreview ||
                     options.HasPathNearestQuery || options.HasPathMergeDistance || options.HasPathRouteQuery ||
-                    options.VerifyPaths || options.HasSpawnCars || options.SpawnPedCount > 0 || options.HasWalk;
+                    options.VerifyPaths || options.HasSpawnCars || options.SpawnPedCount > 0 || options.HasWalk ||
+                    options.HasRayQuery || options.CollLines;
                 if (needsRoot && options.Root == null)
                     throw new CommandLineException("Asset loading and ground queries require --root PATH.");
                 if (options.Root != null && !options.HasExplicitAssetAction)

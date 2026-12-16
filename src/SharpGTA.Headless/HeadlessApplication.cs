@@ -5,6 +5,7 @@ using System.IO;
 using System.Text;
 using SharpGTA.Assets;
 using SharpGTA.World;
+using SharpGTA.Collision;
 using SharpGTA.Data;
 using SharpGTA.Games.III;
 using SharpGTA.Games.VC;
@@ -59,6 +60,8 @@ namespace SharpGTA.Headless
                         LoadAssets(loader, options, output);
                         if (options.HasGroundQuery)
                             WriteGroundQuery(loader.World, options, output);
+                        if (options.HasRayQuery)
+                            WriteRayQuery(loader.World, options, output);
                         if (options.HasZoneQuery)
                             WriteZoneQuery(loader.Zones, options, output);
                         if (options.HasPathQuery)
@@ -404,6 +407,8 @@ namespace SharpGTA.Headless
                     " rejected=" + loader.World.InstancesWithoutHandle.ToString(CultureInfo.InvariantCulture) +
                     " objectData=" + loader.Objects.Count.ToString(CultureInfo.InvariantCulture));
             }
+            if (options.CollLines)
+                WriteCollLines(loader.World, options, output);
             output.WriteLine("World-Data: navigation=" + (loader.Zones.Navigation.Count - 1).ToString(CultureInfo.InvariantCulture) +
                 " information=" + (loader.Zones.Information.Count - 1).ToString(CultureInfo.InvariantCulture) +
                 " mapZones=" + (loader.Zones.MapZones.Count - 1).ToString(CultureInfo.InvariantCulture) +
@@ -948,6 +953,131 @@ namespace SharpGTA.Headless
             output.WriteLine("Ground: hit=true model=" + hit.Instance.Model.Name +
                 " position=" + Vector(hit.Position) + " normal=" + Vector(hit.Normal) +
                 " surface=" + hit.Surface.ToString(CultureInfo.InvariantCulture));
+        }
+
+        /// <summary>
+        /// One world-space collision ray, spheres/boxes/triangles/lines alike, so a fence built
+        /// from COLL lines can be probed with the same path characters use.
+        /// </summary>
+        private static void WriteRayQuery(StaticWorld world, HeadlessOptions options, TextWriter output)
+        {
+            Vector3 origin = new Vector3(options.RayX, options.RayY, options.RayZ);
+            Vector3 direction = new Vector3(options.RayDirectionX, options.RayDirectionY, options.RayDirectionZ);
+            string range = options.RayDistance.ToString("R", CultureInfo.InvariantCulture);
+            string prefix = "Ray: origin=" + Vector(origin) + " direction=" + Vector(direction) +
+                " range=" + range;
+            StaticWorldHit hit;
+            if (!world.QueryRay(origin, direction, options.RayDistance, out hit))
+            {
+                output.WriteLine(prefix + " hit=false");
+                return;
+            }
+            output.WriteLine(prefix + " hit=true model=" + hit.Instance.Model.Name +
+                " shape=" + ShapeName(hit.ShapeType) +
+                " shapeIndex=" + hit.ShapeIndex.ToString(CultureInfo.InvariantCulture) +
+                " distance=" + hit.Distance.ToString("R", CultureInfo.InvariantCulture) +
+                " position=" + Vector(hit.Position) + " normal=" + Vector(hit.Normal) +
+                " surface=" + hit.Surface.ToString(CultureInfo.InvariantCulture));
+        }
+
+        private static string ShapeName(ColShapeType shape)
+        {
+            switch (shape)
+            {
+                case ColShapeType.Sphere:
+                    return "sphere";
+                case ColShapeType.Box:
+                    return "box";
+                case ColShapeType.Triangle:
+                    return "triangle";
+                case ColShapeType.Line:
+                    return "line";
+                default:
+                    return "unknown";
+            }
+        }
+
+        /// <summary>
+        /// Summarises the stored COLL line segments of the placed world and proves they take part
+        /// in queries: one probe ray per placed segment, cast perpendicular to it from two units
+        /// away, counts only if that exact line comes back as the nearest hit. The shipped III/VC
+        /// map collision stores no lines at all (`CColLine` only ever appears on runtime vehicle
+        /// suspension models), so `lines=0` on real assets is the honest answer rather than a bug.
+        /// </summary>
+        private static void WriteCollLines(StaticWorld world, HeadlessOptions options, TextWriter output)
+        {
+            if (world.Count == 0)
+                throw new CommandLineException("--coll-lines requires loaded map data; add --standard.");
+            const float ProbeDistance = 2.0f;
+            int models = 0;
+            int lines = 0;
+            int probed = 0;
+            int hits = 0;
+            for (int i = 0; i < world.Count; i++)
+            {
+                StaticInstance instance = world.Instances[i];
+                ColModel collision = instance.Model.Collision;
+                if (collision == null || collision.Lines.Length == 0)
+                    continue;
+                models++;
+                int modelHits = 0;
+                for (int index = 0; index < collision.Lines.Length; index++)
+                {
+                    lines++;
+                    Vector3 origin;
+                    Vector3 direction;
+                    LineProbe(instance, collision.Lines[index], ProbeDistance, out origin, out direction);
+                    probed++;
+                    StaticWorldHit hit;
+                    if (!world.QueryRay(origin, direction, ProbeDistance * 2.0f + 1.0f, out hit))
+                        continue;
+                    if (!ReferenceEquals(hit.Instance, instance) || hit.ShapeType != ColShapeType.Line ||
+                        hit.ShapeIndex != index)
+                        continue;
+                    hits++;
+                    modelHits++;
+                }
+                if (options.Verbose)
+                {
+                    output.WriteLine("World-Coll-Line-Model: model=" + instance.Model.Name +
+                        " lines=" + collision.Lines.Length.ToString(CultureInfo.InvariantCulture) +
+                        " hits=" + modelHits.ToString(CultureInfo.InvariantCulture) +
+                        " position=" + Vector(instance.Position));
+                }
+            }
+            double rate = probed > 0 ? (double)hits / probed : 0.0;
+            output.WriteLine("World-Coll-Lines: models=" + models.ToString(CultureInfo.InvariantCulture) +
+                " lines=" + lines.ToString(CultureInfo.InvariantCulture) +
+                " probed=" + probed.ToString(CultureInfo.InvariantCulture) +
+                " hits=" + hits.ToString(CultureInfo.InvariantCulture) +
+                " hitRate=" + rate.ToString("0.000", CultureInfo.InvariantCulture) +
+                " radius=" + CollisionGeometry.DefaultLineRadius.ToString("R", CultureInfo.InvariantCulture));
+        }
+
+        /// <summary>
+        /// Probe ray for one stored line: starts two units to the side of the segment midpoint,
+        /// perpendicular to it in the XY plane (the face a fence presents) and aims back at it.
+        /// A vertical segment has no horizontal direction, so the probe comes in along -Y.
+        /// </summary>
+        private static void LineProbe(StaticInstance instance, ColLine line, float distance,
+            out Vector3 origin, out Vector3 direction)
+        {
+            Matrix transform = instance.Transform;
+            Vector3 first = transform.TransformPoint(line.P0);
+            Vector3 second = transform.TransformPoint(line.P1);
+            Vector3 middle = (first + second) * 0.5f;
+            float deltaX = second.X - first.X;
+            float deltaY = second.Y - first.Y;
+            float horizontal = (float)Math.Sqrt(deltaX * deltaX + deltaY * deltaY);
+            if (!(horizontal > 0.0001f))
+            {
+                deltaX = 1.0f;
+                deltaY = 0.0f;
+                horizontal = 1.0f;
+            }
+            Vector3 perpendicular = new Vector3(-deltaY / horizontal, deltaX / horizontal, 0.0f);
+            origin = middle + perpendicular * distance;
+            direction = -perpendicular;
         }
 
         private static void WriteRenderWare(string source, byte[] bytes, TextWriter output)
@@ -1647,6 +1777,8 @@ namespace SharpGTA.Headless
             output.WriteLine("  --txd-scan                Decode every D3D8 TXD texture and mip level in IMG.");
             output.WriteLine("  --render-preview          Validate DFF/TXD render resources through NullRenderer.");
             output.WriteLine("  --query-ground X Y Z0 Z1  Query static COLL ground between two Z values.");
+            output.WriteLine("  --query-ray X Y Z DX DY DZ  Cast one collision ray (spheres/boxes/triangles/lines); --ray-distance R.");
+            output.WriteLine("  --coll-lines              Summarise placed COLL line segments and their probe hits.");
             output.WriteLine("  --query-zone X Y Z        Query navigation/info/map zones and cull attributes.");
             output.WriteLine("  --query-path GROUP NODE   Print one resolved path node position and next link.");
             output.WriteLine("  --query-path-nearest X Y Z  Find the closest path node; --path-kind car|ped|water, --path-radius R.");

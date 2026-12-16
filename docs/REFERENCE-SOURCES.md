@@ -17,7 +17,7 @@
 - Files/streaming: `src/core/FileMgr.cpp`, `Directory.cpp`, `CdStream.cpp`, `Streaming.cpp`, `FileLoader.cpp`.
 - Math: `src/math/Vector.*`, `Matrix.*`, `Quaternion.*`, `maths.h`.
 - Models/world: `src/modelinfo/*`, `src/entities/Entity.*`, `Physical.*`, `src/core/World.*`, `Pools.*`, `templates.h`.
-- Collision: `src/collision/ColModel.*`, `ColTriangle.*`, `Collision.*`, `CompressedVector.h`, VC `ColStore.*`.
+- Collision: `src/collision/ColModel.*`, `ColLine.*`, `ColTriangle.*`, `Collision.*`, `CompressedVector.h`, VC `ColStore.*`; линия подвески машин — `src/vehicles/Automobile.cpp` (`SetupSuspensionLines`).
 - Text: `src/text/Text.*`; IMG/DIR layout дополнительно сверен с `Directory.*`.
 - DFF/TXD integration: `src/rw/ClumpRead.cpp`, `TexRead.cpp`, `NodeName.cpp`, `src/fakerw/*`.
 - RenderWare layouts в `reSA/refs/librw/src`: `base.cpp`, `frame.cpp`, `clump.cpp`, `geometry.cpp`, `geoplg.cpp`, `texture.cpp`, `hanim.cpp`, `skin.cpp`, `matfx.cpp`, `d3d/d3d8.cpp`, `d3d/d3d.cpp`, `image.cpp`.

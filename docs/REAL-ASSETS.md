@@ -23,6 +23,7 @@
 | IMG catalogs | 1 | 1 |
 | IDE models | 3081 | 4418 |
 | COLL models loaded | 2982 | 4245 |
+| COLL models with stored lines / line segments | 0 / 0 | 0 / 0 |
 | Static IPL instances | 8689 | 9114 |
 | GXT main keys | 2649 | 2449 |
 | GXT mission tables | 0 | 78 |
@@ -140,6 +141,8 @@
 
 - III `(812, -936)` → `ind_customroad003`, `z=35.9520454`; zone `ROADBR1:Navig`, path group 0/node 0 `(447.332764,-628.411255,15.1032)`;
 - VC `(-864, -575)` → `lh_icecream01`, `z=10.0659924`; navigation `HAVANA:Default`, info `ICCREAM:Info`, detached path `(-866.6312,-652.45,10.067687)`.
+
+COLL line-сегментов в поставляемых картах нет вообще: `--coll-lines` на обоих деревьях даёт `World-Coll-Lines: models=0 lines=0 probed=0 hits=0 hitRate=0.000` при 2982 (III) и 4245 (VC) загруженных collision-моделях, и прямая проверка сырых `DATA/MAPS/*/*.col` (III 2579 моделей, VC 3825) и `MODELS/COLL/*.col` даёт те же нули. Это соответствует оригиналу: `CColLine` в re3/reVC встречается только у модели, которая *является* движущимся телом (`CCollision::ProcessColModels`), а четыре линии подвески каждой машины создаёт в рантайме `CAutomobile::SetupSuspensionLines`; `CCollision::ProcessLineOfSight`/`ProcessVerticalLine`/`TestLineOfSight` поле `model.lines` не читают. Пробные лучи по реальной геометрии это подтверждают: 16 горизонтальных лучей (`--query-ray`, 8 направлений на двух высотах, `--ray-distance 40`) от III `(812,-936,37)` дают `hits=15` и только `triangle`, от VC `(-864,-575,11)` — `hits=13`, тоже только `triangle`, ни одного `shape=line`. Поэтому линия в SharpGTA — расширение семантики (тонкая капсула 10 см), а не воспроизведение оригинального поведения, и на реальных данных оно не срабатывает просто потому, что линий нет.
 
 `ANIM/ped.ifp` читается целиком на обеих играх: III — 236 анимаций, 3746 последовательностей, 84851 кадр, 239 последовательностей с translation и 8 с scale, самая длинная анимация 5 с; VC — 234 / 5031 / 87546 кадров, 171 / 110 и 12.167 с. Именованный lookup проверяет не только агрегаты, но и обход иерархии: III `walk_civi` — 16 последовательностей, 37 кадров, 1.2 с (кости `Swaist`…`SLhand`), VC `WALK_civi` — 22 / 36 / 1.167 с (`Root`,`Pelvis`,…). Сэмплирование проверено на настоящих скелетах: III `IMAGE PLAYER.DFF`, `walk_civi`, `t=0.4` — 17 кадров, `skinned=no`, привязаны все 16 последовательностей, все 16 кадров сдвинулись, `maxShift=0.802`; VC `FIREMAN.DFF` (split skin), `WALK_civi`, `t=0.4` — 25 кадров, `skinned=yes`, привязаны 22, `maxShift=1.739`. То есть reader и sampler сходятся на реальных ped-костях, а не только на числах.
 

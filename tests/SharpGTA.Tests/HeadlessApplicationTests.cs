@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using SharpGTA.Headless;
+using SharpGTA.Mathematics;
 
 namespace SharpGTA.Tests
 {
@@ -543,6 +544,73 @@ namespace SharpGTA.Tests
         {
             int index = output.IndexOf("State@20: ", StringComparison.Ordinal);
             return index < 0 ? null : output.Substring(index + 10, 16);
+        }
+
+        [Test]
+        public void CollLinesAndRayQueriesReachStoredLineSegments()
+        {
+            using (TemporaryDirectory temporary = new TemporaryDirectory())
+            {
+                CreateLineTree(temporary);
+                string output;
+                string error;
+
+                // One placed model whose only primitive is a chest-high line at x = 0.
+                Assert.Equal(0, Invoke(new string[] { "--root", temporary.Path, "--standard",
+                    "--coll-lines", "--ticks", "1" }, out output, out error), error);
+                Assert.True(output.IndexOf(
+                    "World-Coll-Lines: models=1 lines=1 probed=1 hits=1 hitRate=1.000 radius=0.1",
+                    StringComparison.Ordinal) >= 0, output);
+
+                Assert.Equal(0, Invoke(new string[] { "--root", temporary.Path, "--standard",
+                    "--query-ray", "0", "-2", "1", "0", "1", "0", "--ticks", "1" },
+                    out output, out error), error);
+                Assert.True(output.IndexOf(
+                    "Ray: origin=(0,-2,1) direction=(0,1,0) range=100 hit=true model=fence shape=line " +
+                    "shapeIndex=0", StringComparison.Ordinal) >= 0, output);
+
+                // Half a unit above the stored line there is nothing to hit.
+                Assert.Equal(0, Invoke(new string[] { "--root", temporary.Path, "--standard",
+                    "--query-ray", "0", "-2", "1.5", "0", "1", "0" }, out output, out error), error);
+                Assert.True(output.IndexOf("hit=false", StringComparison.Ordinal) >= 0, output);
+
+                // A range shorter than the distance to the fence reports a miss, not a hit.
+                Assert.Equal(0, Invoke(new string[] { "--root", temporary.Path, "--standard",
+                    "--query-ray", "0", "-2", "1", "0", "1", "0", "--ray-distance", "1" },
+                    out output, out error), error);
+                Assert.True(output.IndexOf("range=1 hit=false", StringComparison.Ordinal) >= 0, output);
+            }
+        }
+
+        [Test]
+        public void RayQueriesValidateTheirArguments()
+        {
+            string output;
+            string error;
+            Assert.Equal(2, Invoke(new string[] { "--query-ray", "0", "0", "0" }, out output, out error));
+            Assert.True(error.IndexOf("--query-ray", StringComparison.Ordinal) >= 0);
+
+            Assert.Equal(2, Invoke(new string[] { "--query-ray", "0", "0", "0", "0", "0", "0" },
+                out output, out error));
+            Assert.True(error.IndexOf("--query-ray", StringComparison.Ordinal) >= 0);
+
+            Assert.Equal(2, Invoke(new string[] { "--ray-distance", "5" }, out output, out error));
+            Assert.True(error.IndexOf("--query-ray", StringComparison.Ordinal) >= 0);
+
+            Assert.Equal(2, Invoke(new string[] { "--coll-lines" }, out output, out error));
+            Assert.True(error.IndexOf("--root", StringComparison.Ordinal) >= 0);
+        }
+
+        private static void CreateLineTree(TemporaryDirectory temporary)
+        {
+            temporary.WriteBytes("MODELS/GTA3.DIR", new byte[0]);
+            temporary.WriteBytes("MODELS/GTA3.IMG", new byte[0]);
+            temporary.WriteText("DATA/A.IDE", "objs\n1, fence, generic, 1, 100, 0\nend\n");
+            temporary.WriteBytes("DATA/A.COL", WorldTestAssets.CreateLineCollision("fence",
+                new Vector3(-5.0f, 0.0f, 1.0f), new Vector3(5.0f, 0.0f, 1.0f)));
+            temporary.WriteText("DATA/A.IPL", "inst\n1, fence, 0, 0, 0, 1, 1, 1, 0, 0, 1, 1\nend\n");
+            temporary.WriteText("DATA/DEFAULT.DAT", "IDE DATA/A.IDE\nCOLFILE 0 DATA/A.COL\nIPL DATA/A.IPL\n");
+            temporary.WriteText("DATA/GTA3.DAT", "# empty main\n");
         }
 
         [Test]
