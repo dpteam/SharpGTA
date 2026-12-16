@@ -81,6 +81,7 @@
 ### 1.2 Collision и статический мир
 
 - [x] Legacy COLL reader: sphere/box/triangle queries в локальном пространстве и вертикальный ground query.
+- [x] COLL line-сегменты участвуют в `QueryRay` как тонкая капсула (10 см), нормаль — перпендикуляр к сегменту, sliding работает; ground query линии пропускает; `--coll-lines`/`--query-ray` для диагностики. На реальных III/VC линий в картах нет (0 сегментов), поэтому это расширение под моды.
 - [x] Model registry, static IPL world, sector broad phase и ограниченная диагностика.
 - [x] VC читает 30 COLL-ресурсов из IMG синхронно до первого IPL, как начальный `CColStore`.
 - [ ] Bounds-based streaming/eviction collision и отдельные модули III level / VC slot collision.

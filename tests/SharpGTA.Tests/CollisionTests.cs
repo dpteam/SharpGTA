@@ -196,6 +196,105 @@ namespace SharpGTA.Tests
                 new Vector3(0.0f, 0.0f, -1.0f), 10.0f), out hit));
         }
 
+        [Test]
+        public void RayHitsALineSegmentAndTheNormalFacesTheRay()
+        {
+            // A chest-high fence line along X at z = 1, y = 0, exactly as a modded COLL stores it.
+            ColModel model = ColFile.Read(CreateLineFile(
+                new ColLine(new Vector3(0.0f, 0.0f, 1.0f), new Vector3(10.0f, 0.0f, 1.0f))))[0];
+
+            ColHit hit;
+            Assert.True(model.RayCast(new Ray(new Vector3(5.0f, -2.0f, 1.0f),
+                new Vector3(0.0f, 1.0f, 0.0f), 10.0f), out hit));
+            Assert.Equal(ColShapeType.Line, hit.ShapeType);
+            Assert.Equal(0, hit.ShapeIndex);
+            Assert.Near(2.0f, hit.Distance, 0.001f);
+            AssertVector(new Vector3(5.0f, 0.0f, 1.0f), hit.Position);
+            AssertVector(new Vector3(0.0f, -1.0f, 0.0f), hit.Normal);
+            // A line record carries no material, so the surface stays the default.
+            Assert.Equal((byte)0, hit.Surface);
+            Assert.Equal((byte)0, hit.Piece);
+
+            // The same crossing from the other side mirrors the fence face.
+            Assert.True(model.RayCast(new Ray(new Vector3(5.0f, 2.0f, 1.0f),
+                new Vector3(0.0f, -1.0f, 0.0f), 10.0f), out hit));
+            Assert.Near(2.0f, hit.Distance, 0.001f);
+            AssertVector(new Vector3(0.0f, 1.0f, 0.0f), hit.Normal);
+        }
+
+        [Test]
+        public void LineHitsRespectTheSegmentEndsAndTheThickness()
+        {
+            ColModel model = ColFile.Read(CreateLineFile(
+                new ColLine(new Vector3(0.0f, 0.0f, 1.0f), new Vector3(10.0f, 0.0f, 1.0f))))[0];
+            ColHit hit;
+            // Past the segment end there is nothing to hit.
+            Assert.False(model.RayCast(new Ray(new Vector3(20.0f, -2.0f, 1.0f),
+                new Vector3(0.0f, 1.0f, 0.0f), 10.0f), out hit), "A ray past the segment end hit.");
+            // Above and below by more than the default radius.
+            Assert.False(model.RayCast(new Ray(new Vector3(5.0f, -2.0f, 1.5f),
+                new Vector3(0.0f, 1.0f, 0.0f), 10.0f), out hit), "A ray 0.5 above the line hit.");
+            Assert.False(model.RayCast(new Ray(new Vector3(5.0f, -2.0f, 0.5f),
+                new Vector3(0.0f, 1.0f, 0.0f), 10.0f), out hit), "A ray 0.5 below the line hit.");
+            // Inside the thickness it does hit, and the normal leans away from the segment.
+            Assert.True(model.RayCast(new Ray(new Vector3(5.0f, -2.0f, 1.05f),
+                new Vector3(0.0f, 1.0f, 0.0f), 10.0f), out hit));
+            Assert.Equal(ColShapeType.Line, hit.ShapeType);
+            Assert.Near(2.0f, hit.Distance, 0.001f);
+            Assert.True(hit.Normal.Z > 0.5f, "normal=" + hit.Normal);
+            // Zero radius is the exact geometric test: five centimetres aside misses.
+            Assert.False(model.RayCast(new Ray(new Vector3(5.0f, -2.0f, 1.05f),
+                new Vector3(0.0f, 1.0f, 0.0f), 10.0f), 0.0f, out hit), "Radius 0 hit 5 cm aside.");
+            Assert.True(model.RayCast(new Ray(new Vector3(5.0f, -2.0f, 1.0f),
+                new Vector3(0.0f, 1.0f, 0.0f), 10.0f), 0.0f, out hit));
+
+            // A ray running parallel to the fence is still in contact anywhere along it: the
+            // closest point is the projection of the origin, not the segment origin.
+            Assert.True(model.RayCast(new Ray(new Vector3(3.0f, 0.05f, 1.0f),
+                new Vector3(1.0f, 0.0f, 0.0f), 5.0f), out hit));
+            Assert.Equal(ColShapeType.Line, hit.ShapeType);
+            Assert.Near(0.0f, hit.Distance, 0.001f);
+            Assert.True(hit.Normal.Y > 0.5f, "normal=" + hit.Normal);
+            Assert.False(model.RayCast(new Ray(new Vector3(3.0f, 0.5f, 1.0f),
+                new Vector3(1.0f, 0.0f, 0.0f), 5.0f), out hit), "A parallel ray 0.5 aside hit.");
+        }
+
+        [Test]
+        public void GroundQueriesSkipLinesBecauseLinesAreNotFloors()
+        {
+            // A wire two units up over a floor box.
+            ColModel model = ColFile.Read(CreateLineFile(
+                new ColLine[] { new ColLine(new Vector3(-5.0f, 0.0f, 2.0f), new Vector3(5.0f, 0.0f, 2.0f)) },
+                new ColBox[] { new ColBox(new Vector3(-5.0f, -5.0f, -1.0f), new Vector3(5.0f, 5.0f, 0.0f), 17, 0) }))[0];
+            ColHit hit;
+            // A general downward ray meets the wire first.
+            Assert.True(model.RayCast(new Ray(new Vector3(0.0f, 0.0f, 10.0f),
+                new Vector3(0.0f, 0.0f, -1.0f), 20.0f), out hit));
+            Assert.Equal(ColShapeType.Line, hit.ShapeType);
+            Assert.Near(8.0f, hit.Distance, 0.001f);
+            // The ground query is about floors, so it reports the box.
+            Assert.True(model.QueryVertical(0.0f, 0.0f, -5.0f, 10.0f, out hit));
+            Assert.Equal(ColShapeType.Box, hit.ShapeType);
+            Assert.Near(10.0f, hit.Distance, 0.001f);
+        }
+
+        [Test]
+        public void LinesDoNotStealANearerSphereBoxOrTriangleHit()
+        {
+            // The synthetic model already carries one sphere, one box, one triangle and one line;
+            // a line that sits behind them must lose every nearest-hit comparison.
+            ColModel model = ColFile.Read(CreateSyntheticFile())[0];
+            ColHit hit;
+            Assert.True(model.RayCast(new Ray(new Vector3(4.0f, 5.0f, 10.0f),
+                new Vector3(0.0f, 0.0f, -1.0f), 20.0f), out hit));
+            Assert.Equal(ColShapeType.Sphere, hit.ShapeType);
+            Assert.True(model.RayCast(new Ray(new Vector3(0.0f, 0.0f, 10.0f),
+                new Vector3(0.0f, 0.0f, -1.0f), 20.0f), out hit));
+            Assert.Equal(ColShapeType.Box, hit.ShapeType);
+            Assert.True(model.QueryVertical(4.0f, 5.0f, 0.0f, 10.0f, out hit));
+            Assert.Equal(ColShapeType.Sphere, hit.ShapeType);
+        }
+
         private static ColModel CreateTwoPlaneModel()
         {
             return ColFile.Read(CreateTriangleFile(
@@ -257,6 +356,43 @@ namespace SharpGTA.Tests
                 stream.WriteByte(0xD1);
                 stream.WriteByte(0xD2);
                 stream.WriteByte(0xD3);
+                return FinishModel(stream);
+            }
+        }
+
+        private static byte[] CreateLineFile(params ColLine[] lines)
+        {
+            return CreateLineFile(lines, new ColBox[0]);
+        }
+
+        private static byte[] CreateLineFile(ColLine[] lines, ColBox[] boxes)
+        {
+            using (MemoryStream stream = new MemoryStream())
+            {
+                BeginModel(stream);
+                WriteName(stream, "lines");
+                WriteSingle(stream, 200.0f);
+                WriteVector(stream, Vector3.Zero);
+                WriteVector(stream, new Vector3(-100.0f, -100.0f, -100.0f));
+                WriteVector(stream, new Vector3(100.0f, 100.0f, 100.0f));
+                WriteCount(stream, 0); // spheres
+                WriteCount(stream, (short)lines.Length);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    WriteVector(stream, lines[i].P0);
+                    WriteVector(stream, lines[i].P1);
+                }
+                WriteCount(stream, (short)boxes.Length);
+                for (int i = 0; i < boxes.Length; i++)
+                {
+                    WriteVector(stream, boxes[i].Min);
+                    WriteVector(stream, boxes[i].Max);
+                    stream.WriteByte(boxes[i].Surface);
+                    stream.WriteByte(boxes[i].Piece);
+                    WriteUInt16(stream, 0);
+                }
+                WriteCount(stream, 0); // vertices
+                WriteCount(stream, 0); // triangles
                 return FinishModel(stream);
             }
         }

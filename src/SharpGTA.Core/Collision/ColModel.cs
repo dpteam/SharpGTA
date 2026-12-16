@@ -38,15 +38,34 @@ namespace SharpGTA.Collision
             set { Level = value; }
         }
 
-        /// <summary>Returns the closest local-space sphere, box, or triangle hit.</summary>
+        /// <summary>
+        /// Returns the closest local-space sphere, box, triangle or line hit. A line is a thin
+        /// capsule of <see cref="CollisionGeometry.DefaultLineRadius"/>.
+        /// </summary>
         public bool RayCast(Ray ray, out ColHit hit)
         {
             return CollisionGeometry.RayCast(this, ray, out hit);
         }
 
+        /// <summary>Same as <see cref="RayCast(Ray, out ColHit)"/> with explicit line thickness.</summary>
+        public bool RayCast(Ray ray, float lineRadius, out ColHit hit)
+        {
+            return CollisionGeometry.RayCast(this, ray, lineRadius, true, out hit);
+        }
+
         /// <summary>
-        /// Casts downward from maxZ to minZ at local x/y and returns the closest hit.
-        /// The two z bounds may be supplied in either order.
+        /// Same as <see cref="RayCast(Ray, out ColHit)"/>, optionally leaving stored lines out
+        /// (the vertical ground query does, because a line is not a floor).
+        /// </summary>
+        public bool RayCast(Ray ray, float lineRadius, bool includeLines, out ColHit hit)
+        {
+            return CollisionGeometry.RayCast(this, ray, lineRadius, includeLines, out hit);
+        }
+
+        /// <summary>
+        /// Casts downward from maxZ to minZ at local x/y and returns the closest sphere, box or
+        /// triangle hit. The two z bounds may be supplied in either order. Stored lines are not
+        /// floors, so a downward ground query skips them.
         /// </summary>
         public bool QueryVertical(float x, float y, float minZ, float maxZ, out ColHit hit)
         {

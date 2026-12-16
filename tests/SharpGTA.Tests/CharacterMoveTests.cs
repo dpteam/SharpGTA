@@ -75,6 +75,27 @@ namespace SharpGTA.Tests
         }
 
         [Test]
+        public void SlidesAlongAFenceBuiltFromCollLines()
+        {
+            // A COLL model whose only primitive is a chest-high line: a fence with no box, no
+            // sphere and no triangle, placed at x = 5 and running along Y.
+            ModelRegistry registry;
+            StaticWorld world = CreateFenceWorld(out registry);
+            DynamicEntity ped = SpawnPed(world, registry, Vector3.Zero);
+            CharacterMoveModule module = new CharacterMoveModule(world, ped);
+            module.Speed = 3.0f;
+            // Diagonal input: the line must stop X and let the body slide along Y.
+            SimulationRuntime runtime = Runtime(new DiagonalInput());
+            runtime.AddModule(module);
+            runtime.RunTicks(180);
+
+            Assert.True(ped.Position.X < 5.0f, "The character crossed the fence: x=" + ped.Position.X);
+            Assert.True(ped.Position.Y > 1.0f, "The character did not slide along the fence: y=" + ped.Position.Y);
+            Assert.True(module.CollisionHitCount > 0);
+            Assert.Near(0.0f, ped.Position.Z, 0.01f);
+        }
+
+        [Test]
         public void FallsAndLandsOnTheGround()
         {
             ModelRegistry registry;
@@ -270,6 +291,28 @@ namespace SharpGTA.Tests
             world.Bind(new IplReader(DataSchema.III).Read(
                 "inst\n1, ground, 0, 0, 0, 1, 1, 1, 0, 0, 1, 1\n" +
                 "10, wall, 6, 0, 0, 1, 1, 1, 0, 0, 1, 1\nend\n"),
+                registry, new LoadReport());
+            return world;
+        }
+
+        /// <summary>
+        /// Ground plus a fence at x = 5 that exists only as one COLL line segment, chest-high and
+        /// forty units long, so a diagonal walker cannot round its end either.
+        /// </summary>
+        private static StaticWorld CreateFenceWorld(out ModelRegistry registry)
+        {
+            registry = new ModelRegistry(new WorldTestDefinition(GameId.III, DataSchema.III, 32));
+            CollisionRepository collisions = new CollisionRepository(registry);
+            collisions.Add(WorldTestAssets.CreateBoxCollision("ground", 20.0f, -1.0f, 0.0f), 0);
+            collisions.Add(WorldTestAssets.CreateLineCollision("fence",
+                new Vector3(0.0f, -20.0f, 1.0f), new Vector3(0.0f, 20.0f, 1.0f)), 0);
+            registry.Bind(new IdeReader(DataSchema.III).Read(
+                "objs\n1, ground, generic, 1, 100, 0\nend\n" +
+                "objs\n12, fence, generic, 1, 100, 0\nend\n"));
+            StaticWorld world = new StaticWorld();
+            world.Bind(new IplReader(DataSchema.III).Read(
+                "inst\n1, ground, 0, 0, 0, 1, 1, 1, 0, 0, 1, 1\n" +
+                "12, fence, 5, 0, 0, 1, 1, 1, 0, 0, 1, 1\nend\n"),
                 registry, new LoadReport());
             return world;
         }
