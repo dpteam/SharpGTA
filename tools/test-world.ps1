@@ -759,24 +759,34 @@ function Test-SkinnedActor([string]$viceCityRoot) {
     Write-Host "PASS old-format VC skin is reported instead of being guessed."
 }
 
+function Invoke-WorldExpect([string]$name, [string[]]$arguments, [int]$expectedCode,
+    [string]$pattern) {
+    $exe = Join-Path $root "src/SharpGTA.D3D9/bin/Release/net40/SharpGTA.D3D9.exe"
+    $output = Join-Path $root "artifacts/world-smoke"
+    $stdout = Join-Path $output ("world-flags-" + $name + ".log")
+    $stderr = Join-Path $output ("world-flags-" + $name + ".err.log")
+    $process = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru -Wait -NoNewWindow `
+        -ArgumentList $arguments -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    $text = (Read-SharedText $stdout) + "`n" + (Read-SharedText $stderr)
+    if ($process.ExitCode -ne $expectedCode) {
+        throw "$name exited with code $($process.ExitCode), expected ${expectedCode}: $text"
+    }
+    if ($text -notmatch $pattern) {
+        throw "$name did not report the expected message: $text"
+    }
+}
+
 function Test-AnimationFlags {
     Write-Host "=== Animated ped flag validation ==="
-    $exe = Join-Path $root "src/SharpGTA.D3D9/bin/Release/net40/SharpGTA.D3D9.exe"
-    [string[]]$orphan = @(& $exe --world --game iii --root $gameRoot --hidden --frames 2 `
-        --animate-ped walk_civi 2>&1 | ForEach-Object { $_.ToString() })
-    if ($LASTEXITCODE -ne 2 -or ([string]::Join("`n", $orphan)) -notmatch "--animate-ped needs an actor") {
-        throw "Animating without an actor was not rejected."
-    }
-    [string[]]$recycled = @(& $exe --world --game iii --root $gameRoot --hidden --frames 2 `
-        --spawn-peds 2 --recycle --animate-ped walk_civi 2>&1 | ForEach-Object { $_.ToString() })
-    if ($LASTEXITCODE -ne 2 -or ([string]::Join("`n", $recycled)) -notmatch "cannot be combined with --recycle") {
-        throw "Animating recycled actors was not rejected."
-    }
-    [string[]]$unknown = @(& $exe --world --game iii --root $gameRoot --hidden --frames 2 `
-        --play --animate-ped no_such_clip 2>&1 | ForEach-Object { $_.ToString() })
-    if ($LASTEXITCODE -ne 0 -or ([string]::Join("`n", $unknown)) -notmatch "World-Skin-Skip: clip 'no_such_clip'") {
-        throw "An unknown clip was not reported as skipped."
-    }
+    $rootArgument = "`"$gameRootFull`""
+    Invoke-WorldExpect "orphan" @("--world", "--game", "iii", "--root", $rootArgument,
+        "--hidden", "--frames", "2", "--animate-ped", "walk_civi") 2 "--animate-ped needs an actor"
+    Invoke-WorldExpect "recycle" @("--world", "--game", "iii", "--root", $rootArgument,
+        "--hidden", "--frames", "2", "--play", "--recycle", "--animate-ped", "walk_civi") 2 `
+        "cannot be combined with --recycle"
+    Invoke-WorldExpect "unknown-clip" @("--world", "--game", "iii", "--root", $rootArgument,
+        "--hidden", "--frames", "2", "--play", "--animate-ped", "no_such_clip") 0 `
+        "World-Skin-Skip: clip 'no_such_clip'"
     Write-Host "PASS animated ped flags reject orphan/recycled actors and report unknown clips."
 }
 
