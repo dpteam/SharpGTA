@@ -1271,16 +1271,21 @@ namespace SharpGTA.Headless
                     }
                     Matrix[] boneMatrices;
                     Vector3[] deformed;
+                    SkinBinding skinBinding;
                     Vector3[] original = geometry.MorphTargets[0].Vertices;
                     try
                     {
-                        boneMatrices = SkinDeformer.ComputeBoneMatrices(clump, skin, frameWorld);
+                        // The bone table is what resolves the old VC skins: their node ids are
+                        // sparse 3ds Max biped tags and the frames report them, while names alone
+                        // miss `L Fingers` vs `L Finger` and the toe nodes entirely.
+                        skinBinding = SkinBinding.Bind(clump, skin, pedBones);
+                        boneMatrices = skinBinding.ComputeBoneMatrices(frameWorld);
                         deformed = SkinDeformer.DeformPositions(geometry, skin, boneMatrices);
                     }
                     catch (AssetFormatException exception)
                     {
-                        // Old-format skins store their bind matrices in a space this reader cannot
-                        // map yet; report that instead of drawing garbage.
+                        // A skin whose bones cannot be resolved honestly stays unskinned; report
+                        // that instead of drawing garbage.
                         unsupported++;
                         output.WriteLine("IFP-Skin-Unsupported: atomic=" + i.ToString(CultureInfo.InvariantCulture) +
                             " old=" + (skin.IsOldFormat ? "yes" : "no") +
@@ -1291,7 +1296,7 @@ namespace SharpGTA.Headless
                     // The bind skeleton must reproduce the stored vertices exactly; a large value
                     // here would mean the inverse matrices or the bone-to-frame mapping are wrong.
                     Vector3[] bindPose = SkinDeformer.DeformPositions(geometry, skin,
-                        SkinDeformer.ComputeBoneMatrices(clump, skin, restWorld));
+                        skinBinding.ComputeBoneMatrices(restWorld));
                     for (int b = 0; b < bindPose.Length; b++)
                     {
                         float bx = bindPose[b].X - original[b].X;

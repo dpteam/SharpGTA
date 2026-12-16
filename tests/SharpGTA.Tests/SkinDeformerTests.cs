@@ -1,5 +1,6 @@
 using System;
 using SharpGTA.Assets;
+using SharpGTA.Games.VC;
 using SharpGTA.IO;
 using SharpGTA.Mathematics;
 using SharpGTA.Rendering;
@@ -167,6 +168,110 @@ namespace SharpGTA.Tests
             Assert.Equal(0, binding.BoneFrames[1]);
         }
 
+        [Test]
+        public void OldFormatSkinResolvesBonesThroughTheDffNodeIds()
+        {
+            // The real VC old-format peds hang an extra root frame above the HAnim holder, and that
+            // holder's own matrix is a permutation rotation. The bind matrices live in the space of
+            // the atomic frame (the spare root), so the HAnim hierarchy frame must not be divided
+            // out - and bone 0 is the HAnim holder itself, which the duplicated frame name `Root`
+            // cannot express: only the node id can.
+            DffClump clump = VcPedClump();
+            DffSkin skin;
+            DffGeometry geometry = VcPedGeometry(false, out skin);
+            Matrix[] rest = SkinDeformer.ResolveRestWorld(clump);
+            HAnimOldBindPose(skin, rest[1], rest[2]);
+            geometry.Skin = skin;
+            clump.Atomics = new[] { SkinnedAtomic(0, geometry) };
+
+            SkinBinding binding = SkinBinding.Bind(clump, skin, VCPedBoneTable.Instance);
+            Assert.Equal(1, binding.BoneFrames[0]);
+            Assert.Equal(2, binding.BoneFrames[1]);
+            Assert.Equal(0, binding.ReferenceFrame);
+            Assert.True(object.ReferenceEquals(VCPedBoneTable.Instance, binding.Bones));
+
+            // The bind pose reproduces the stored vertices exactly, because the stored matrices are
+            // the inverses of those frames in the reference space.
+            Vector3[] deformed = SkinDeformer.DeformPositions(geometry, skin,
+                binding.ComputeBoneMatrices(rest));
+            Assert.Near(0.0f, deformed[0].X, 1e-4f);
+            Assert.Near(0.5f, deformed[0].Z, 1e-4f);
+            Assert.Near(0.5f, deformed[1].X, 1e-4f);
+            Assert.Near(1.0f, deformed[1].Z, 1e-4f);
+        }
+
+        [Test]
+        public void BoneTableResolvesBonesEvenWhenTheBindMatricesMissTheFrames()
+        {
+            // Node ids are authoritative once a table is supplied: a skin whose stored matrices do
+            // not sit on the rest frames still binds, and the table-less overload keeps refusing it
+            // instead of guessing.
+            DffClump clump = VcPedClump();
+            DffSkin skin;
+            DffGeometry geometry = VcPedGeometry(false, out skin);
+            Matrix[] rest = SkinDeformer.ResolveRestWorld(clump);
+            HAnimOldBindPose(skin, Offset(rest[1], 0.4f), Offset(rest[2], 0.4f));
+            geometry.Skin = skin;
+            clump.Atomics = new[] { SkinnedAtomic(0, geometry) };
+
+            Assert.Throws<AssetFormatException>(delegate { SkinBinding.Bind(clump, skin); });
+            SkinBinding binding = SkinBinding.Bind(clump, skin, VCPedBoneTable.Instance);
+            Assert.Equal(1, binding.BoneFrames[0]);
+            Assert.Equal(2, binding.BoneFrames[1]);
+        }
+
+        [Test]
+        public void BoneTableResolvesAFrameThatOnlyCarriesAName()
+        {
+            // A frame without its own HAnim plugin has no node id, so the game's bone table name is
+            // the fallback. The bind matrices deliberately do not match, which proves the name was
+            // used and not a lucky matrix match.
+            DffFrame root = Frame("Root", -1, new Matrix(new Vector3(0.0f, 0.0f, 1.0f),
+                new Vector3(1.0f, 0.0f, 0.0f), new Vector3(0.0f, 1.0f, 0.0f), Vector3.Zero),
+                Hanim(0, 0, 5));
+            DffFrame head = Frame("Head", 0, Matrix.CreateTranslation(0.0f, 0.0f, 1.0f), null);
+            DffClump clump = Clump(new[] { root, head });
+            DffSkin skin;
+            DffGeometry geometry = TwoBoneGeometry(true, out skin);
+            geometry.MorphTargets[0].Vertices = new[]
+            {
+                new Vector3(0.0f, 0.0f, 0.5f), new Vector3(0.5f, 0.0f, 1.0f)
+            };
+            Matrix[] rest = SkinDeformer.ResolveRestWorld(clump);
+            HAnimOldBindPose(skin, Offset(rest[0], 0.3f), Offset(rest[1], 0.3f));
+            geometry.Skin = skin;
+            clump.Atomics = new[] { SkinnedAtomic(0, geometry) };
+
+            SkinBinding binding = SkinBinding.Bind(clump, skin, VCPedBoneTable.Instance);
+            Assert.Equal(0, binding.BoneFrames[0]);
+            // Id 5 is `Head` in the VC table, and frame 1 is the only frame named like that.
+            Assert.Equal(1, binding.BoneFrames[1]);
+        }
+
+        [Test]
+        public void UnknownBoneNameIsAnHonestError()
+        {
+            // Node id 5 is `Head` in VC, but the clump's frame is called `Tail` and carries no id,
+            // so neither the id nor the name reaches it: the binding must say so instead of
+            // silently skinning with the wrong bone.
+            DffFrame root = Frame("Root", -1, Matrix.Identity, Hanim(0, 0, 5));
+            DffFrame tail = Frame("Tail", 0, Matrix.CreateTranslation(0.0f, 0.0f, 1.0f), null);
+            DffClump clump = Clump(new[] { root, tail });
+            DffSkin skin = GetValidSkin();
+            skin.IsOldFormat = true;
+            skin.InverseMatrices = new float[32];
+            Identity(skin.InverseMatrices, 0);
+            Store(SkinDeformer.InvertAffine(Matrix.CreateTranslation(0.0f, 0.0f, 1.0f)),
+                skin.InverseMatrices, 16);
+            clump.Atomics = new[] { SkinnedAtomic(0, null) };
+
+            AssetFormatException error = Assert.Throws<AssetFormatException>(delegate
+            {
+                SkinBinding.Bind(clump, skin, VCPedBoneTable.Instance);
+            });
+            Assert.True(error.Message.Contains("Head"), error.Message);
+        }
+
         private static void AssertBindPoseMatches(Vector3[] vertices, bool oldFormat)
         {
             DffClump clump = TwoBoneClump();
@@ -201,6 +306,96 @@ namespace SharpGTA.Tests
             return clump;
         }
 
+        /// <summary>
+        /// VC old-format ped skeleton in miniature: a clump root frame with no HAnim plugin (the
+        /// atomic frame), then the HAnim holder whose own matrix is a permutation rotation, then one
+        /// node frame. The HAnim holder is node 0 (`Root`), the child is node 5 (`Head`), and both
+        /// frames of the real files that carry these ids sit one level lower than the holder.
+        /// </summary>
+        private static DffClump VcPedClump()
+        {
+            DffFrame atomicRoot = Frame("", -1, Matrix.Identity, null);
+            DffFrame hierarchy = Frame("Root", 0, new Matrix(
+                new Vector3(0.0f, 0.0f, 1.0f), new Vector3(1.0f, 0.0f, 0.0f),
+                new Vector3(0.0f, 1.0f, 0.0f), Vector3.Zero), Hanim(0, 0, 5));
+            DffFrame head = Frame("Head", 1, Matrix.CreateTranslation(0.0f, 0.0f, 1.0f),
+                Hanim(5));
+            return Clump(new[] { atomicRoot, hierarchy, head });
+        }
+
+        /// <summary>Vertex 0 hangs off node 0, vertex 1 off the `Head` node.</summary>
+        private static DffGeometry VcPedGeometry(bool oldFormat, out DffSkin skin)
+        {
+            DffMorphTarget target = new DffMorphTarget();
+            target.Vertices = new[] { new Vector3(0.0f, 0.0f, 0.5f), new Vector3(0.5f, 0.0f, 1.0f) };
+            DffGeometry geometry = new DffGeometry();
+            geometry.MorphTargets = new DffMorphTarget[] { target };
+            geometry.Meshes = new DffMesh[0];
+            geometry.Materials = new DffMaterial[0];
+            geometry.TexCoords = new Vector2[0][];
+            skin = GetValidSkin();
+            skin.IsOldFormat = oldFormat;
+            geometry.Skin = skin;
+            return geometry;
+        }
+
+        /// <summary>Old skins store the inverse of the bind pose both bones report.</summary>
+        private static void HAnimOldBindPose(DffSkin skin, Matrix first, Matrix second)
+        {
+            skin.IsOldFormat = true;
+            skin.InverseMatrices = new float[32];
+            Store(SkinDeformer.InvertAffine(first), skin.InverseMatrices, 0);
+            Store(SkinDeformer.InvertAffine(second), skin.InverseMatrices, 16);
+        }
+
+        private static DffClump Clump(DffFrame[] frames)
+        {
+            DffClump clump = new DffClump();
+            clump.Frames = frames;
+            clump.Atomics = new DffAtomic[0];
+            clump.Geometries = new DffGeometry[0];
+            return clump;
+        }
+
+        private static DffFrame Frame(string name, int parent, Matrix local, DffHAnim hanim)
+        {
+            DffFrame frame = new DffFrame();
+            frame.Name = name;
+            frame.ParentIndex = parent;
+            frame.LocalTransform = local;
+            frame.HAnim = hanim;
+            return frame;
+        }
+
+        /// <summary>HAnim plugin carrying the node id of the frame and, when given, the node list.</summary>
+        private static DffHAnim Hanim(int id, params int[] nodeIds)
+        {
+            DffHAnim hanim = new DffHAnim();
+            hanim.Id = id;
+            DffHAnimNode[] nodes = new DffHAnimNode[nodeIds.Length];
+            for (int i = 0; i < nodeIds.Length; i++)
+            {
+                nodes[i] = new DffHAnimNode();
+                nodes[i].Id = nodeIds[i];
+            }
+            hanim.Nodes = nodes;
+            return hanim;
+        }
+
+        private static DffAtomic SkinnedAtomic(int frame, DffGeometry geometry)
+        {
+            DffAtomic atomic = new DffAtomic();
+            atomic.FrameIndex = frame;
+            atomic.Geometry = geometry;
+            return atomic;
+        }
+
+        private static Matrix Offset(Matrix matrix, float x)
+        {
+            return new Matrix(matrix.Right, matrix.Forward, matrix.Up,
+                new Vector3(matrix.Position.X + x, matrix.Position.Y, matrix.Position.Z));
+        }
+
         /// <summary>Vertex 0 is bound to the root bone, vertex 1 to the child at (0,0,1).</summary>
         private static DffGeometry TwoBoneGeometry(bool oldFormat, out DffSkin skin)
         {
@@ -216,10 +411,12 @@ namespace SharpGTA.Tests
             skin.IsOldFormat = oldFormat;
             if (oldFormat)
             {
-                // Old skins store the bind matrix itself; the child bone sits at (0,0,1).
+                // Both layouts store the inverse bind matrix; only the legacy Atomic Skin plugin
+                // stores the bind matrix itself. The child bone sits at (0,0,1).
                 skin.InverseMatrices = new float[32];
                 Identity(skin.InverseMatrices, 0);
-                Matrix child = Matrix.CreateTranslation(0.0f, 0.0f, 1.0f);
+                Matrix child = SkinDeformer.InvertAffine(
+                    Matrix.CreateTranslation(0.0f, 0.0f, 1.0f));
                 Store(child, skin.InverseMatrices, 16);
             }
             geometry.Skin = skin;
