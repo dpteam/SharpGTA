@@ -1,5 +1,6 @@
 param(
-    [string]$GameRoot = "refs/Grand Theft Auto 3"
+    [string]$GameRoot = "refs/Grand Theft Auto 3",
+    [string]$ViceCityRoot = "refs/Grand Theft Auto Vice City"
 )
 
 $ErrorActionPreference = "Stop"
@@ -631,6 +632,154 @@ public static class SharpGtaPlaySmokeInput
     Write-Host "PASS third-person player spawns and is rendered: $(($firstLog | Where-Object { $_ -match 'World-Play: ' }) -join ' ')"
 }
 
+function Get-ChangedPixels([string]$first, [string]$second) {
+    [byte[]]$a = [IO.File]::ReadAllBytes($first)
+    [byte[]]$b = [IO.File]::ReadAllBytes($second)
+    if ($a.Length -ne $b.Length) { throw "Compared BMPs have different sizes." }
+    $offset = [BitConverter]::ToInt32($a, 10)
+    $changed = 0
+    for ($index = $offset; $index -lt $a.Length - 3; $index += 4) {
+        $delta = [Math]::Abs([int]$a[$index] - [int]$b[$index]) +
+            [Math]::Abs([int]$a[$index + 1] - [int]$b[$index + 1]) +
+            [Math]::Abs([int]$a[$index + 2] - [int]$b[$index + 2])
+        if ($delta -gt 8) { $changed++ }
+    }
+    return $changed
+}
+
+function Test-AnimatedActors([string]$reference) {
+    Write-Host "=== Animated ped pose, III rigid hierarchy ==="
+    $exe = Join-Path $root "src/SharpGTA.D3D9/bin/Release/net40/SharpGTA.D3D9.exe"
+    $output = Join-Path $root "artifacts/world-smoke"
+    [IO.Directory]::CreateDirectory($output) | Out-Null
+    $rest = Join-Path $output "world-anim-iii-rest.bmp"
+    $first = Join-Path $output "world-anim-iii-a.bmp"
+    $second = Join-Path $output "world-anim-iii-b.bmp"
+    [string[]]$restLog = @(& $exe --world --game iii --root $gameRoot --hidden --frames 20 `
+        --play --screenshot $rest 2>&1 | ForEach-Object { $_.ToString() })
+    if ($LASTEXITCODE -ne 0) { throw "Unanimated play run failed." }
+    $logs = @()
+    foreach ($screenshot in @($first, $second)) {
+        [string[]]$lines = @(& $exe --world --game iii --root $gameRoot --hidden --frames 20 `
+            --play --animate-ped walk_civi --screenshot $screenshot 2>&1 |
+            ForEach-Object { $_.ToString() })
+        if ($LASTEXITCODE -ne 0) { throw "Animated play run failed with code $LASTEXITCODE." }
+        $logs += ,$lines
+    }
+    $text = [string]::Join("`n", $logs[0])
+    # III peds are a rigid hierarchy: the pose must come from frame transforms only, and the
+    # diagnostic must not claim a vertex upload that never happened.
+    $skin = [regex]::Match($text,
+        "World-Skin: actors=1 model=(?!null)(\S+) clip=walk_civi mode=rigid bound=(\d+) skinnedGeometries=0 rigid=(\d+) unsupported=0 bones=0 buffers=0 uploadedVertices=0 rootLock=yes bindDelta=0")
+    if (-not $skin.Success) { throw "III animated ped did not report a rigid pose: $text" }
+    if ([int]$skin.Groups[3].Value -le 0) { throw "III animated ped has no rigid atomics: $($skin.Value)" }
+    $final = [regex]::Match($text,
+        "World-Skin-Final: frames=20 uploads=0 uploadedVertices=0 missing=0 maxDelta=0 poseDelta=([\d.]+) bindDelta=0")
+    if (-not $final.Success) { throw "III animated ped has no final pose diagnostics: $text" }
+    if ([double]::Parse($final.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture) -le 0.1) {
+        throw "III rigid pose did not move any atomic frame: $($final.Value)"
+    }
+    if ((Get-FileHash $first -Algorithm SHA256).Hash -ne
+        (Get-FileHash $second -Algorithm SHA256).Hash) {
+        throw "Animated III ped is not deterministic."
+    }
+    $changed = Get-ChangedPixels $rest $first
+    if ($changed -lt 200) {
+        throw "Animated III pose changed only $changed pixels; the ped is still in its rest pose."
+    }
+    Write-Host "PASS III rigid ped is posed without vertex uploads: $($skin.Value)"
+    Write-Host "PASS III animated frame differs from the rest pose in $changed pixels."
+}
+
+function Test-SkinnedActor([string]$viceCityRoot) {
+    Write-Host "=== Animated skinned ped, VC split skin ==="
+    if (-not (Test-Path $viceCityRoot)) {
+        Write-Host "SKIP VC skinned actor: $viceCityRoot is absent. NOT RUN, not a pass."
+        return
+    }
+    $vcRoot = (Resolve-Path $viceCityRoot).Path
+    $exe = Join-Path $root "src/SharpGTA.D3D9/bin/Release/net40/SharpGTA.D3D9.exe"
+    $output = Join-Path $root "artifacts/world-smoke"
+    [IO.Directory]::CreateDirectory($output) | Out-Null
+    $rest = Join-Path $output "world-anim-vc-rest.bmp"
+    $first = Join-Path $output "world-anim-vc-a.bmp"
+    $second = Join-Path $output "world-anim-vc-b.bmp"
+    $reset = Join-Path $output "world-anim-vc-reset.bmp"
+    $common = @("--world", "--game", "vc", "--root", $vcRoot, "--start", "300", "300", "20",
+        "--play", "--spawn-model", "FIREMAN", "--hidden")
+    [string[]]$restLog = @(& $exe @common --frames 12 --screenshot $rest 2>&1 |
+        ForEach-Object { $_.ToString() })
+    if ($LASTEXITCODE -ne 0) { throw "Unanimated VC skinned run failed." }
+    $logs = @()
+    foreach ($screenshot in @($first, $second)) {
+        [string[]]$lines = @(& $exe @common --frames 12 --animate-ped WALK_civi `
+            --screenshot $screenshot 2>&1 | ForEach-Object { $_.ToString() })
+        if ($LASTEXITCODE -ne 0) { throw "VC skinned run failed with code $LASTEXITCODE." }
+        $logs += ,$lines
+    }
+    $text = [string]::Join("`n", $logs[0])
+    # A split-skin ped must deform every vertex and rewrite its private vertex buffer per frame.
+    $skin = [regex]::Match($text,
+        "World-Skin: actors=1 model=fireman clip=WALK_civi mode=skinned bound=(\d+) skinnedGeometries=1 rigid=0 unsupported=0 bones=(\d+) buffers=1 uploadedVertices=855 rootLock=yes bindDelta=0")
+    if (-not $skin.Success) { throw "VC skinned ped did not bind: $text" }
+    if ([int]$skin.Groups[2].Value -le 0) { throw "VC skinned ped has no bones: $($skin.Value)" }
+    $final = [regex]::Match($text,
+        "World-Skin-Final: frames=12 uploads=12 uploadedVertices=10260 missing=0 maxDelta=1\.0\d* poseDelta=0 bindDelta=0")
+    if (-not $final.Success) { throw "VC skinned ped did not upload the deformed pose: $text" }
+    if ((Get-FileHash $first -Algorithm SHA256).Hash -ne
+        (Get-FileHash $second -Algorithm SHA256).Hash) {
+        throw "Skinned VC ped is not deterministic."
+    }
+    # Device reset must not lose managed-pool vertex buffers or skip the writes.
+    [string[]]$resetLog = @(& $exe @common --frames 12 --animate-ped WALK_civi --exercise-reset `
+        --screenshot $reset 2>&1 | ForEach-Object { $_.ToString() })
+    if ($LASTEXITCODE -ne 0) { throw "Skinned VC run with Reset failed." }
+    if ((Get-FileHash $first -Algorithm SHA256).Hash -ne
+        (Get-FileHash $reset -Algorithm SHA256).Hash) {
+        throw "Device Reset changed the skinned frame."
+    }
+    $changed = Get-ChangedPixels $rest $first
+    if ($changed -lt 200) {
+        throw "Skinned VC pose changed only $changed pixels; the T-pose is still on screen."
+    }
+    Write-Host "PASS VC skinned ped uploads its deformed pose: $($final.Value)"
+    Write-Host "PASS VC skinned frame differs from the T-pose in $changed pixels and survives Reset."
+
+    # Old-format skins must be reported, never skinned with a guessed bone mapping.
+    [string[]]$legacyLog = @(& $exe @common --frames 6 --spawn-model male01 --animate-ped WALK_civi 2>&1 |
+        ForEach-Object { $_.ToString() })
+    if ($LASTEXITCODE -ne 0) { throw "Old-skin VC run failed." }
+    $legacyText = [string]::Join("`n", $legacyLog)
+    if ($legacyText -notmatch "World-Skin-Unsupported: atomic=0 old=yes split=no reason=") {
+        throw "Old-format VC skin was not reported: $legacyText"
+    }
+    if ($legacyText -notmatch "World-Skin: .* mode=rigid .* skinnedGeometries=0 .* unsupported=1 .* uploadedVertices=0") {
+        throw "Old-format VC skin pretended to be skinned: $legacyText"
+    }
+    Write-Host "PASS old-format VC skin is reported instead of being guessed."
+}
+
+function Test-AnimationFlags {
+    Write-Host "=== Animated ped flag validation ==="
+    $exe = Join-Path $root "src/SharpGTA.D3D9/bin/Release/net40/SharpGTA.D3D9.exe"
+    [string[]]$orphan = @(& $exe --world --game iii --root $gameRoot --hidden --frames 2 `
+        --animate-ped walk_civi 2>&1 | ForEach-Object { $_.ToString() })
+    if ($LASTEXITCODE -ne 2 -or ([string]::Join("`n", $orphan)) -notmatch "--animate-ped needs an actor") {
+        throw "Animating without an actor was not rejected."
+    }
+    [string[]]$recycled = @(& $exe --world --game iii --root $gameRoot --hidden --frames 2 `
+        --spawn-peds 2 --recycle --animate-ped walk_civi 2>&1 | ForEach-Object { $_.ToString() })
+    if ($LASTEXITCODE -ne 2 -or ([string]::Join("`n", $recycled)) -notmatch "cannot be combined with --recycle") {
+        throw "Animating recycled actors was not rejected."
+    }
+    [string[]]$unknown = @(& $exe --world --game iii --root $gameRoot --hidden --frames 2 `
+        --play --animate-ped no_such_clip 2>&1 | ForEach-Object { $_.ToString() })
+    if ($LASTEXITCODE -ne 0 -or ([string]::Join("`n", $unknown)) -notmatch "World-Skin-Skip: clip 'no_such_clip'") {
+        throw "An unknown clip was not reported as skipped."
+    }
+    Write-Host "PASS animated ped flags reject orphan/recycled actors and report unknown clips."
+}
+
 function Test-PathOverlay([string]$reference) {
     Write-Host "=== Path graph overlay ==="
     $exe = Join-Path $root "src/SharpGTA.D3D9/bin/Release/net40/SharpGTA.D3D9.exe"
@@ -1021,6 +1170,9 @@ try {
     Test-SpawnedPeds $baseline
     Test-RecycledTraffic $baseline
     Test-PlayMode $baseline
+    Test-AnimatedActors $baseline
+    Test-SkinnedActor $ViceCityRoot
+    Test-AnimationFlags
 
     Invoke-World "net9.0-windows" "dotnet" `
         @((Join-Path $root "src/SharpGTA.D3D9/bin/Release/net9.0-windows/SharpGTA.D3D9.dll")) `

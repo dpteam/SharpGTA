@@ -4,6 +4,7 @@ using System.IO;
 using SharpGTA.Assets;
 using SharpGTA.Frontend;
 using SharpGTA.Games.III;
+using SharpGTA.Games.VC;
 using SharpGTA.IO;
 
 namespace SharpGTA.D3D9
@@ -43,6 +44,8 @@ namespace SharpGTA.D3D9
             float spawnPedSpeed = 1.5f;
             bool recycle = false;
             bool play = false;
+            string animatePedClip = null;
+            float[] startPoint = null;
             float[] routePoints = new float[6];
             string pathKind = "car";
             float pathRadius = 200.0f;
@@ -132,8 +135,36 @@ namespace SharpGTA.D3D9
                 }
                 else if (args[i] == "--recycle")
                     recycle = true;
+                else if (args[i] == "--animate-ped")
+                {
+                    if (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                    {
+                        Console.Error.WriteLine("Missing IFP clip name for --animate-ped.");
+                        return 2;
+                    }
+                    animatePedClip = args[++i];
+                }
                 else if (args[i] == "--play")
                     play = true;
+                else if (args[i] == "--start")
+                {
+                    if (i + 3 >= args.Length)
+                    {
+                        Console.Error.WriteLine("Missing three coordinates for --start.");
+                        return 2;
+                    }
+                    startPoint = new float[3];
+                    for (int p = 0; p < 3; p++)
+                    {
+                        if (!float.TryParse(args[++i], NumberStyles.Float,
+                            CultureInfo.InvariantCulture, out startPoint[p]) ||
+                            float.IsNaN(startPoint[p]) || float.IsInfinity(startPoint[p]))
+                        {
+                            Console.Error.WriteLine("Invalid coordinate for --start.");
+                            return 2;
+                        }
+                    }
+                }
                 else if (args[i] == "--path-overlay")
                     pathOverlay = true;
                 else if (args[i] == "--path-route")
@@ -271,9 +302,30 @@ namespace SharpGTA.D3D9
                 Console.Error.WriteLine("--menu/--model/--world requires --root PATH to an original GTA III data tree.");
                 return 2;
             }
-            if ((menuMode || modelMode || worldMode) && game != "iii")
+            if ((menuMode || modelMode) && game != "iii")
             {
-                Console.Error.WriteLine("The interactive frontend/model/world preview currently supports only --game iii.");
+                Console.Error.WriteLine("The interactive frontend and model preview currently support only --game iii.");
+                return 2;
+            }
+            if (worldMode && game != "iii" && game != "vc")
+            {
+                Console.Error.WriteLine("The world preview supports --game iii or --game vc.");
+                return 2;
+            }
+            if (animatePedClip != null && !worldMode)
+            {
+                Console.Error.WriteLine("--animate-ped needs --world.");
+                return 2;
+            }
+            if (animatePedClip != null && !play && spawnPedCount == 0)
+            {
+                Console.Error.WriteLine("--animate-ped needs an actor: add --spawn-peds N or --play.");
+                return 2;
+            }
+            if (animatePedClip != null && recycle)
+            {
+                Console.Error.WriteLine("--animate-ped cannot be combined with --recycle yet: " +
+                    "a replaced actor would keep a clip bound to an entity that left the world.");
                 return 2;
             }
             if (!menuMode && !modelMode && !worldMode && frames == 0)
@@ -289,7 +341,7 @@ namespace SharpGTA.D3D9
                 return 2;
             }
 
-            Console.WriteLine(Branding.Name + (worldMode ? " III world preview" : modelMode ? " III model preview" : menuMode ? " III frontend" : " D3D9 proof-of-concept"));
+            Console.WriteLine(Branding.Name + (worldMode ? (game == "vc" ? " VC world preview" : " III world preview") : modelMode ? " III model preview" : menuMode ? " III frontend" : " D3D9 proof-of-concept"));
             Win32Window window = new Win32Window();
             D3D9Device device = new D3D9Device();
             try
@@ -328,10 +380,11 @@ namespace SharpGTA.D3D9
                 device.Create(window.Handle, window.ClientWidth, window.ClientHeight);
                 Console.WriteLine("Device: " + device.Description);
                 if (worldMode)
-                    return RunWorldViewer(window, device, new PhysicalGameFileSystem(root),
+                    return RunWorldViewer(window, device, new PhysicalGameFileSystem(root), game,
                         frames, screenshot, exerciseReset, streamBudget, txdBudget, byteBudgetMiB, startHour, verifySectors,
                         spawnCount, spawnModel, pathOverlay, pathRoute, routePoints, pathKind, pathRadius,
-                        spawnCarCount, spawnCarSpeed, spawnPedCount, spawnPedSpeed, recycle, play);
+                        spawnCarCount, spawnCarSpeed, spawnPedCount, spawnPedSpeed, recycle, play,
+                        animatePedClip, startPoint);
                 if (modelMode)
                     return RunModelViewer(window, device, new PhysicalGameFileSystem(root),
                         modelName, frames, screenshot, exerciseReset);
@@ -353,9 +406,10 @@ namespace SharpGTA.D3D9
                         }
                         Console.WriteLine("Frontend: shutdown completed.");
                         if (frontend.Menu.WorldPreviewRequested)
-                            return RunWorldViewer(window, device, files, frames, screenshot, exerciseReset, streamBudget, txdBudget, byteBudgetMiB, startHour, verifySectors,
+                            return RunWorldViewer(window, device, files, game, frames, screenshot, exerciseReset, streamBudget, txdBudget, byteBudgetMiB, startHour, verifySectors,
                         spawnCount, spawnModel, pathOverlay, pathRoute, routePoints, pathKind, pathRadius,
-                        spawnCarCount, spawnCarSpeed, spawnPedCount, spawnPedSpeed, recycle, play);
+                        spawnCarCount, spawnCarSpeed, spawnPedCount, spawnPedSpeed, recycle, play,
+                        animatePedClip, startPoint);
                         return result;
                     }
                 }
@@ -407,20 +461,26 @@ namespace SharpGTA.D3D9
         }
 
         private static int RunWorldViewer(Win32Window window, D3D9Device device,
-            IGameFileSystem files, int frames, string screenshot, bool exerciseReset,
+            IGameFileSystem files, string game, int frames, string screenshot, bool exerciseReset,
             int streamBudget, int txdBudget, int byteBudgetMiB, int startHour, bool verifySectors,
             int spawnCount, string spawnModel, bool pathOverlay, bool pathRoute, float[] routePoints, string pathKind, float pathRadius,
             int spawnCarCount, float spawnCarSpeed, int spawnPedCount, float spawnPedSpeed,
-            bool recycle, bool play)
+            bool recycle, bool play, string animatePedClip, float[] startPoint)
         {
-            using (GameDataLoader loader = new GameDataLoader(IIIDefinition.Instance, files))
+            // Both definitions are real game modules; the world preview no longer assumes III.
+            // Raw ids stay inside the selected definition, so nothing is shared between them.
+            GameDefinition definition = game == "vc"
+                ? (GameDefinition)VCDefinition.Instance
+                : (GameDefinition)IIIDefinition.Instance;
+            using (GameDataLoader loader = new GameDataLoader(definition, files))
             {
                 loader.LoadInitialImage();
                 using (WorldViewerApplication viewer =
                     new WorldViewerApplication(window, device, loader, streamBudget, txdBudget,
                         byteBudgetMiB * 1024 * 1024, startHour, verifySectors, spawnCount, spawnModel,
                         pathOverlay, pathRoute, routePoints, pathKind, pathRadius,
-                        spawnCarCount, spawnCarSpeed, spawnPedCount, spawnPedSpeed, recycle, play))
+                        spawnCarCount, spawnCarSpeed, spawnPedCount, spawnPedSpeed, recycle, play,
+                        animatePedClip, startPoint))
                     return viewer.Run(frames, screenshot, exerciseReset);
             }
         }
@@ -476,6 +536,9 @@ namespace SharpGTA.D3D9
             Console.WriteLine("  --spawn-peds N [--spawn-ped-speed S]: spawn N peds that follow the ped network.");
             Console.WriteLine("  --recycle: despawn actors that finish their route and replace them near the camera.");
             Console.WriteLine("  --play: spawn a player ped and drive it with WASD and a third-person camera.");
+            Console.WriteLine("  --animate-ped CLIP: play an ANIM/ped.ifp clip on the first spawned ped or the --play actor.");
+            Console.WriteLine("  --start X Y Z: world preview spawn/camera anchor (default 812 -936 36).");
+            Console.WriteLine("  --game vc: load the Vice City trees with the VC definition (world preview only).");
             Console.WriteLine("  --path-overlay: draw the path graph as lines over the world.");
             Console.WriteLine("  --path-route X Y Z X2 Y2 Z2 [--path-kind K] [--path-radius R]: draw a resolved route.");
             Console.WriteLine("  --import-settings FILE and --export-settings FILE share launcher settings.");

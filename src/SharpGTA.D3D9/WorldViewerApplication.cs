@@ -5,6 +5,7 @@ using System.IO;
 using System.Threading;
 using SharpGTA.Assets;
 using SharpGTA.Data;
+using SharpGTA.IO;
 using SharpGTA.Mathematics;
 using SharpGTA.Rendering;
 using SharpGTA.Runtime;
@@ -73,6 +74,10 @@ namespace SharpGTA.D3D9
         private int pendingMoveKey = -1;
         private int mouseX;
         private int mouseY;
+        private AnimatedActorView animatedActor;
+        private DynamicEntity animatedEntity;
+        private bool skinDiagnosticsPrinted;
+        private readonly List<WorldEntity> dynamicSource = new List<WorldEntity>();
         private bool disposed;
 
         internal WorldViewerApplication(Win32Window window, D3D9Device device,
@@ -80,7 +85,7 @@ namespace SharpGTA.D3D9
             bool verifySectors, int spawnCount, string spawnModel, bool pathOverlay,
             bool pathRoute, float[] routePoints, string pathKind, float pathRouteRadius,
             int spawnCarCount, float spawnCarSpeed, int spawnPedCount, float spawnPedSpeed,
-            bool recycle, bool play)
+            bool recycle, bool play, string animatePedClip, float[] startPoint)
         {
             if (window == null) throw new ArgumentNullException("window");
             if (device == null) throw new ArgumentNullException("device");
@@ -108,7 +113,9 @@ namespace SharpGTA.D3D9
             this.routePoints = routePoints;
             this.routeKind = ParsePathKind(pathKind);
             this.routeRadius = pathRouteRadius;
-            spawn = new Vector3(812.0f, -936.0f, 36.0f);
+            spawn = startPoint == null
+                ? new Vector3(812.0f, -936.0f, 36.0f)
+                : new Vector3(startPoint[0], startPoint[1], startPoint[2]);
             ResetCamera();
             if (spawnCount > 0)
                 SpawnDynamicEntities(spawnCount, spawnModel);
@@ -116,6 +123,8 @@ namespace SharpGTA.D3D9
                 SpawnActors(spawnCarCount, spawnPedCount, spawnModel, spawnCarSpeed, spawnPedSpeed, recycle);
             if (play)
                 SpawnPlayer(spawnModel);
+            if (animatePedClip != null)
+                PrepareAnimation(animatePedClip);
         }
 
         /// <summary>
@@ -251,6 +260,102 @@ namespace SharpGTA.D3D9
             if (loader.World.QueryRay(target, back, BoomLength + 0.3f, out wall))
                 distance = Math.Max(0.6f, wall.Distance - 0.3f);
             camera.Position = target + back * distance;
+        }
+
+        /// <summary>
+        /// `--animate-ped CLIP`: binds the clip to the first spawned ped (or the `--play` player)
+        /// and keeps that actor's model streamed, because the animated draw call no longer goes
+        /// through the gameplay entity pass. Everything game-specific stays in the game module:
+        /// the clip name differs by game (`walk_civi` vs `WALK_civi`) and the bone table comes
+        /// from the loaded definition.
+        /// </summary>
+        private void PrepareAnimation(string clipName)
+        {
+            DynamicEntity target = null;
+            for (int i = 0; i < loader.World.DynamicEntities.Count; i++)
+            {
+                DynamicEntity candidate = loader.World.DynamicEntities[i] as DynamicEntity;
+                if (candidate != null && candidate.Kind == WorldEntityKind.Ped)
+                {
+                    target = candidate;
+                    break;
+                }
+            }
+            if (target == null)
+                target = playerEntity;
+            if (target == null)
+            {
+                Console.WriteLine("World-Skin-Skip: no ped actor to animate (add --spawn-peds N or --play).");
+                return;
+            }
+
+            IfpAnimation animation = FindAnimation("ANIM/ped.ifp", clipName);
+            if (animation == null)
+                return;
+            GeometryRenderData[] atomics = resources.LoadEntityModel(target, true);
+            if (atomics == null)
+            {
+                Console.WriteLine("World-Skin-Skip: model '" + target.Model.Name + "' did not stream.");
+                return;
+            }
+            try
+            {
+                animatedActor = AnimatedActorView.TryCreate(loader, renderer, target, atomics,
+                    animation, animation.Name);
+            }
+            catch (AssetFormatException exception)
+            {
+                Console.WriteLine("World-Skin-Skip: '" + target.Model.Name +
+                    "' could not be bound to " + animation.Name + ": " + exception.Message);
+                return;
+            }
+            catch (KeyNotFoundException exception)
+            {
+                Console.WriteLine("World-Skin-Skip: '" + target.Model.Name +
+                    "' DFF is not in the game images: " + exception.Message);
+                return;
+            }
+            if (animatedActor == null)
+            {
+                Console.WriteLine("World-Skin-Skip: '" + target.Model.Name + "' has no usable clump.");
+                return;
+            }
+            animatedEntity = target;
+        }
+
+        /// <summary>
+        /// Named animation lookup in one IFP package, the way `CAnimManager::GetAnimBlock`
+        /// searches blocks: ASCII case-insensitive, first match wins.
+        /// </summary>
+        private IfpAnimation FindAnimation(string path, string clipName)
+        {
+            IfpDocument document;
+            try
+            {
+                document = loader.LoadIfp(path);
+            }
+            catch (IOException exception)
+            {
+                Console.WriteLine("World-Skin-Skip: " + path + " could not be read: " + exception.Message);
+                return null;
+            }
+            catch (AssetFormatException exception)
+            {
+                Console.WriteLine("World-Skin-Skip: " + path + " could not be decoded: " + exception.Message);
+                return null;
+            }
+            for (int b = 0; b < document.Blocks.Length; b++)
+            {
+                IfpBlock block = document.Blocks[b];
+                for (int a = 0; a < block.Animations.Length; a++)
+                {
+                    IfpAnimation animation = block.Animations[a];
+                    if (string.Equals(animation.Name, clipName, StringComparison.OrdinalIgnoreCase))
+                        return animation;
+                }
+            }
+            Console.WriteLine("World-Skin-Skip: clip '" + clipName + "' is not in " + path + ".");
+            return null;
         }
 
         private static string WorldPoint(Vector3 point)
@@ -476,22 +581,65 @@ namespace SharpGTA.D3D9
                 // Gameplay entities get the frame's first pick of streaming capacity: they are
                 // the objects the player is looking at, and a starved budget must not hide them
                 // behind map models. Draw calls stay static-first to keep the previous order.
+                IList<WorldEntity> dynamicEntities = loader.World.DynamicEntities;
+                // Same radius rule the gameplay entity pass uses, so an animated actor outside the
+                // view radius is neither streamed nor drawn.
+                bool animatedVisible = animatedEntity != null &&
+                    (animatedEntity.Position - camera.Position).LengthSquared() <= ViewRadius * ViewRadius;
+                if (animatedVisible)
+                {
+                    // The animated actor is drawn by its own posed draw calls, so it must not be
+                    // drawn a second time in its rest pose; its model still has to stay streamed.
+                    dynamicSource.Clear();
+                    for (int i = 0; i < loader.World.DynamicEntities.Count; i++)
+                    {
+                        WorldEntity entity = loader.World.DynamicEntities[i];
+                        if (!ReferenceEquals(entity, animatedEntity))
+                            dynamicSource.Add(entity);
+                    }
+                    resources.LoadEntityModel(animatedEntity, false);
+                    dynamicEntities = dynamicSource;
+                }
                 RenderSceneSnapshot dynamicSnapshot = null;
                 if (dynamicSpawned > 0 || dynamicCars > 0 || dynamicPeds > 0 || playerModule != null)
-                    dynamicSnapshot = resources.BuildDynamic(loader.World.DynamicEntities,
+                    dynamicSnapshot = resources.BuildDynamic(dynamicEntities,
                         camera.Position, ViewRadius, frame == 0);
                 RenderSceneSnapshot staticSnapshot = resources.BuildVisible(candidates,
                     camera.Position, ViewRadius, frame == 0, timeObjects);
+                RenderSceneSnapshot animationSnapshot = null;
+                if (animatedActor != null)
+                {
+                    // Advance every frame so the clip clock does not stall while the actor is
+                    // outside the view radius; only a visible actor contributes draw calls.
+                    animationSnapshot = animatedActor.Advance(1.0f / 30.0f,
+                        resources.TryGetEntityAtomics(animatedEntity));
+                    if (!animatedVisible)
+                        animationSnapshot = null;
+                }
                 RenderSceneSnapshot snapshot = staticSnapshot;
-                if (dynamicSnapshot != null)
+                if (dynamicSnapshot != null || animationSnapshot != null)
                 {
                     mergedCalls.Clear();
                     mergedCalls.AddRange(staticSnapshot.DrawCalls);
-                    mergedCalls.AddRange(dynamicSnapshot.DrawCalls);
-                    dynamicDrawn = dynamicSnapshot.DrawCalls.Count;
+                    if (dynamicSnapshot != null)
+                    {
+                        mergedCalls.AddRange(dynamicSnapshot.DrawCalls);
+                        dynamicDrawn = dynamicSnapshot.DrawCalls.Count;
+                    }
+                    if (animationSnapshot != null)
+                        mergedCalls.AddRange(animationSnapshot.DrawCalls);
                     snapshot = new RenderSceneSnapshot(mergedCalls);
                 }
                 renderer.Prepare(snapshot);
+                // Skinned vertex buffers exist only after Prepare created them, so the deformed
+                // vertices of this frame are written back here, once per skinned mesh.
+                if (animatedActor != null && animatedVisible)
+                    animatedActor.Upload();
+                if (!skinDiagnosticsPrinted && animatedActor != null)
+                {
+                    skinDiagnosticsPrinted = true;
+                    Console.WriteLine(animatedActor.Describe());
+                }
                 if (!diagnosticsPrinted && snapshot.DrawCalls.Count > 0)
                 {
                     diagnosticsPrinted = true;
@@ -625,6 +773,8 @@ namespace SharpGTA.D3D9
                     }
                     Console.WriteLine(actorsFinal);
                 }
+                if (animatedActor != null)
+                    Console.WriteLine(animatedActor.DescribeFinal());
             }
             return verifySectorsFailed ? 3 : 0;
         }
@@ -676,11 +826,19 @@ namespace SharpGTA.D3D9
             disposed = true;
             try
             {
-                resources.Dispose();
+                if (animatedActor != null)
+                    animatedActor.Dispose();
             }
             finally
             {
-                renderer.Dispose();
+                try
+                {
+                    resources.Dispose();
+                }
+                finally
+                {
+                    renderer.Dispose();
+                }
             }
         }
 

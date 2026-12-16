@@ -352,6 +352,53 @@ namespace SharpGTA.D3D9
             return models.TryGetResource(entity.Model.Name, out model) ? model.Atomics : null;
         }
 
+        /// <summary>
+        /// Converted atomics of an already streamed gameplay model, for callers that need the
+        /// shared render data (animated actors pose the same buffers the static pass uses).
+        /// Returns null while the model has not been loaded yet.
+        /// </summary>
+        internal GeometryRenderData[] TryGetEntityAtomics(WorldEntity entity)
+        {
+            if (entity == null)
+                throw new ArgumentNullException("entity");
+            return ResolveEntity(entity);
+        }
+
+        /// <summary>
+        /// Requests one gameplay model outside the visible-entity pass, so an actor that a caller
+        /// draws itself (an animated ped) still streams and stays resident. Waiting loads decode on
+        /// this thread, exactly like the first world frame.
+        /// </summary>
+        internal GeometryRenderData[] LoadEntityModel(WorldEntity entity, bool waitForBytes)
+        {
+            if (entity == null)
+                throw new ArgumentNullException("entity");
+            if (disposed)
+                throw new ObjectDisposedException("WorldResourceManager");
+            string name = entity.Model.Name;
+            if (knownFailures.Contains(name))
+                return null;
+            this.waitForBytes = waitForBytes;
+            try
+            {
+                List<string> requested = new List<string>();
+                requested.Add(name);
+                models.Request(name, 3, false);
+                RequestBytesForNames(requested);
+                models.LoadAllRequested();
+                if (models.GetState(name) == StreamingState.Failed)
+                {
+                    knownFailures.Add(name);
+                    failures[name] = name + ": " + models.GetFailure(name);
+                }
+            }
+            finally
+            {
+                this.waitForBytes = false;
+            }
+            return ResolveEntity(entity);
+        }
+
         private Matrix[] ResolveEntityTransforms(WorldEntity entity)
         {
             ModelResource model;
